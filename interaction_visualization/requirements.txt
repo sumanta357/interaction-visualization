@@ -1,0 +1,7 @@
+plip==3.0.2
+MDAnalysis==2.11.0
+streamlit==1.69.0
+rdkit==2026.9.3
+pandas>=2.0
+numpy>=1.26
+pytest>=8.0
