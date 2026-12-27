@@ -5,3 +5,6 @@ rdkit==2026.9.3
 pandas>=2.0
 numpy>=1.26
 pytest>=8.0
+cairosvg>=2.7,<3
+plotly==7.3.0
+scipy>=1.11

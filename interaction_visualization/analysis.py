@@ -58,6 +58,8 @@ class AnalysisResult:
     ligand_resname: str
     ligand_resid: int
     ligand_pdb: str
+    snapshot: str
+    frame_ids: list[int]
 
 
 def inspect_trajectory(topology: str | Path, trajectory: str | Path | None = None) -> TrajectoryInfo:
@@ -99,6 +101,8 @@ def analyze(
     stride: int = 1,
     max_frames: int = 20,
     cutoff: float = CUTOFF_A,
+    start: int = 0,
+    progress=None,
 ) -> AnalysisResult:
     """Run PLIP on selected frames and return interaction tables and heatmap matrices.
 
@@ -132,7 +136,8 @@ def analyze(
     protein = u.select_atoms("protein")
     if len(protein) == 0:
         raise ValueError("No protein atoms were found in the topology")
-    protein_or_lig = u.select_atoms(f"protein or index {lig_indices}")
+    lig_indices = " ".join(map(str, lig_atoms.indices))
+    protein_or_lig = protein + lig_atoms
     # GROMACS topologies already have hydrogens. PLIP must not add a second set to them.
     has_hydrogens = any(_element(a) in {"H", "D"} for a in protein_or_lig)
 
@@ -144,13 +149,17 @@ def analyze(
     interaction_rows: list[dict] = []
     residue_rows: list[dict] = []
     ligand_pdb = ""
-    adu = u.trajectory[::stride]
+    if not 0 <= start < len(u.trajectory):
+        raise ValueError("Start frame outside trajectory")
+    adu = u.trajectory[start::stride]
+    frame_ids = []
     frames_seen = 0
 
     with tempfile.TemporaryDirectory(prefix="plip_frames_") as tmp:
         frame_pdb = Path(tmp) / "frame.pdb"
         for ts in itertools.islice(adu, max_frames):
             frame_no = int(ts.frame)
+            frame_ids.append(frame_no)
             time_ps = _time_ps(ts)
             if _ligand_is_split(lig_atoms, ts.dimensions):
                 raise ValueError(
@@ -176,6 +185,8 @@ def analyze(
             selection = u.atoms[np.concatenate([group.indices for group in movable])]
             with PDBWriter(str(frame_pdb), multiframe=False, bonds=None) as writer:
                 writer.write(selection)
+            if not frames_seen:
+                snapshot = frame_pdb.read_text()
 
             complex_ = PDBComplex()
             complex_.load_pdb(str(frame_pdb))
@@ -206,6 +217,8 @@ def analyze(
                     }
                 )
             frames_seen += 1
+            if progress:
+                progress(frames_seen)
 
     if frames_seen == 0:
         raise ValueError("No frames were analysed")
@@ -246,6 +259,8 @@ def analyze(
         ligand_resname=resname,
         ligand_resid=resid,
         ligand_pdb=ligand_pdb,
+        snapshot=snapshot,
+        frame_ids=frame_ids,
     )
 
 

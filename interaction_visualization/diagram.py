@@ -10,7 +10,7 @@ import numpy as np
 
 from analysis import AnalysisResult, _res_label
 
-BG = "#fbfaf7"
+BG = "#ffffff"
 INK = "#14212b"
 MUTED = "#64748b"
 FONT = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
@@ -31,7 +31,7 @@ CX, CY = WIDTH / 2, HEIGHT / 2
 RX, RY = 450.0, 312.0
 
 
-def interaction_diagram(result: AnalysisResult) -> str:
+def interaction_diagram(result: AnalysisResult, label_scale=1.0) -> str:
     if result.interactions.empty:
         raise ValueError("No PLIP interaction to draw")
     from openbabel import openbabel as ob
@@ -93,6 +93,8 @@ def interaction_diagram(result: AnalysisResult) -> str:
     r_badge = float(np.clip(400 / n, 15, 33))
     font1 = float(np.clip(r_badge * 0.38, 7.5, 12.5))
     font2 = float(np.clip(r_badge * 0.30, 6.5, 10.0))
+    font1 *= label_scale
+    font2 *= label_scale
     stops = "".join(f'<stop offset="{t * 100:.0f}%" stop-color="{c}"/>' for t, c in HEAT_STOPS)
     atom_heat = {name: len(frames) / frame_count for name, frames in atom_frames.items()}
     grid = sorted(atom_heat.items(), key=lambda item: (-item[1], item[0]))
