@@ -118,6 +118,7 @@ if __name__ == "__main__":
         state.pop("result",None)
     @st.cache_data(show_spinner="Loading the 1EVE demo…", max_entries=1)
     def demo_analysis(options):
+        """Cache the demo with its PLIP contact coordinates."""
         # Cached calls must never mutate a Streamlit element from the caller.
         return run((str(DEMO), None), options, lambda done, seconds: None)
 

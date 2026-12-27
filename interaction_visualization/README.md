@@ -4,7 +4,9 @@ The contact map shows one line per distinct combination of residue, protein atom
 
 Ligand percentages include any matching interaction at that site. A group such as an aromatic ring gets one marker at its centre. The figure key lists its members. A group member only receives an individual label when it also has a single-atom contact. Ambiguous atom matches are omitted from the drawing with a warning and remain in the table.
 
-The 3D pocket labels contacting residues in the first selected frame by default. Choose **Whole pocket** to label nearby residues too, or **Hidden** to suppress labels.
+The 3D pocket shows the first selected frame. Each dashed line uses the PLIP atom positions or group centres. The label gives the residue, ligand site and PLIP distance in Å. Water bridges pass through the water oxygen and report the ligand–water distance. Choose **Whole pocket** to label nearby residues or **Hidden** to suppress residue names. Use the separate toggle for ligand names and distances.
+
+The camera icon exports the rotated scene at 4500 × 3600 pixels. The publication layout uses a separate fixed orthographic projection with external labels and up to 14 contacts per panel. Download each panel as a 4800-pixel-wide PNG at 600 dpi, SVG or PDF.
 
 The app has a bundled 1EVE demo (acetylcholinesterase + donepezil, one frame). Upload a topology and a trajectory to analyse your own system.
 
@@ -127,7 +129,7 @@ The tests use the bundled single-frame demo and a two-frame XTC made from it in 
 - The 2D diagram uses the first analysed ligand frame for bond orders and 2D layout. It draws protein residues only: water molecules are not shown as separate badges, and water bridges appear as a contact on the protein residue. Ligand hydrogens are hidden.
 - Residue rows follow the ordering of the target sites in 2D. Use the 3D view for spatial context.
 - The heat shows contact frequency across frames, not distance. Distance is in the hover text and the tables.
-- The 3D view shows the first selected frame and highlights contacts matching the filters. Connections indicate proximity only. The timeline includes frames with zero matching interactions.
+- The 3D view highlights contacts matching the filters. Solid sticks show within-residue proximity only. The timeline includes frames with zero matching interactions.
 
 ## Data and hosting
 

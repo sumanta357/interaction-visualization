@@ -60,6 +60,7 @@ class AnalysisResult:
     ligand_pdb: str
     snapshot: str
     frame_ids: list[int]
+    contact_paths: dict
 
 
 def inspect_trajectory(topology: str | Path, trajectory: str | Path | None = None) -> TrajectoryInfo:
@@ -200,6 +201,9 @@ def analyze(
                 )
 
             frame_interactions = _extract_interactions(site, ligand_label, frame_no, time_ps, LigandCharge)
+            if not frames_seen:
+                # DataFrame filtering preserves these original row indices.
+                contact_paths = {i: row["path"] for i, row in enumerate(frame_interactions)}
             interaction_rows.extend(frame_interactions)
             contacted = {(r["residue_resnr"], r["residue_chain"]) for r in frame_interactions}
 
@@ -261,6 +265,7 @@ def analyze(
         ligand_pdb=ligand_pdb,
         snapshot=snapshot,
         frame_ids=frame_ids,
+        contact_paths=contact_paths,
     )
 
 
@@ -374,8 +379,12 @@ def _ligand_atom_names(site, atoms, already_original: bool = False) -> list[str]
 def _record(
     site, interaction, type_name: str, distance: float, prot_atoms, lig_atoms, ligand_label, frame, time_ps,
     lig_atoms_are_original: bool = False,
+    centres=None,
 ):
+    if centres is None:
+        centres = [lig_atoms[0].coords, prot_atoms[0].coords]
     return {
+        "path": tuple(tuple(map(float, point)) for point in centres),
         "frame": frame,
         "time_ps": time_ps,
         "type": type_name,
@@ -413,6 +422,7 @@ def _extract_interactions(site, ligand_label: str, frame: int, time_ps, ligand_c
             _record(
                 site, rec, "Pi-stacking", rec.distance, rec.proteinring.orig_atoms, rec.ligandring.orig_atoms,
                 ligand_label, frame, time_ps, lig_atoms_are_original=True,
+                centres=(rec.ligandring.center, rec.proteinring.center),
             )
         )
 
@@ -422,7 +432,8 @@ def _extract_interactions(site, ligand_label: str, frame: int, time_ps, ligand_c
             prot, lig = rec.charge.atoms, rec.ring.atoms
         else:
             prot, lig = rec.ring.atoms, rec.charge.atoms
-        rows.append(_record(site, rec, "Pi-cation", rec.distance, prot, lig, ligand_label, frame, time_ps))
+        ends = (rec.ring.center, rec.charge.center) if rec.protcharged else (rec.charge.center, rec.ring.center)
+        rows.append(_record(site, rec, "Pi-cation", rec.distance, prot, lig, ligand_label, frame, time_ps, centres=ends))
 
     # Salt bridges: charge centre to charge centre.
     for rec in list(site.saltbridge_lneg) + list(site.saltbridge_pneg):
@@ -430,7 +441,7 @@ def _extract_interactions(site, ligand_label: str, frame: int, time_ps, ligand_c
             lig, prot = rec.positive, rec.negative
         else:
             lig, prot = rec.negative, rec.positive
-        rows.append(_record(site, rec, "Salt bridge", rec.distance, prot.atoms, lig.atoms, ligand_label, frame, time_ps))
+        rows.append(_record(site, rec, "Salt bridge", rec.distance, prot.atoms, lig.atoms, ligand_label, frame, time_ps, centres=(lig.center, prot.center)))
 
     # Halogen bonds: protein acceptor atom to ligand halogen atom.
     for rec in site.halogen_bonds:
@@ -444,7 +455,8 @@ def _extract_interactions(site, ligand_label: str, frame: int, time_ps, ligand_c
         else:  # ligand donor -> water -> protein acceptor
             prot, lig = [rec.a], [rec.d]
             dist = rec.distance_dw
-        rows.append(_record(site, rec, "Water bridge", dist, prot, lig, ligand_label, frame, time_ps))
+        rows.append(_record(site, rec, "Water bridge", dist, prot, lig, ligand_label, frame, time_ps,
+                            centres=(lig[0].coords, rec.water.coords, prot[0].coords)))
 
     # Metal complexes: metal atom to target atom.
     for rec in site.metal_complexes:

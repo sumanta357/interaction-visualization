@@ -63,7 +63,7 @@ def timeline(result):
     st.download_button("Frame counts CSV", counts.rename_axis("Frame").to_csv(), "timeline.csv", "text/csv")
 
 
-def pocket_figure(result, label_mode="Contacting residues", size_px=13):
+def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=True):
     import MDAnalysis as mda
     from analysis import _res_label
     from html import escape
@@ -79,6 +79,30 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13):
     frame = result.interactions[result.interactions.frame == result.frame_ids[0]]
     contacts = set(frame.residue)
     active, annotations = [], []
+    from pocket_export import contact_rows, COLORS
+    links = contact_rows(result)
+    displayed = set()
+    for row, path, site in links:
+        kind = row.type
+        color = COLORS[kind]
+        x,y,z = path.T
+        distance = f"{row.distance_A:.2f} Å" + (" to water" if kind=="Water bridge" else "")
+        tip = escape(f"{row.ligand_atom} ↔ {row.residue} · {row.residue_atom}")
+        fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="lines+markers",
+            name=kind,legendgroup=kind,showlegend=kind not in displayed,
+            line=dict(color=color,width=6,dash="dash"),
+            marker=dict(size=4,color=color, line=dict(width=1,color="white")),
+            hovertemplate=f"{tip}<br>{kind} · {distance}<extra></extra>"))
+        displayed.add(kind)
+        if details:
+            pos = path[:2].mean(axis=0)
+            annotations.append(dict(x=float(pos[0]),y=float(pos[1]),z=float(pos[2]),
+                text=(f"<b>{escape(row.residue)}</b><br>" if label_mode!="Hidden" else "")
+                     + f"{escape(site)} · {distance}",
+                showarrow=True,arrowhead=0,arrowwidth=1.4,arrowcolor=color,
+                ax=90,ay=0,bgcolor="#ffffff",borderpad=3,bordercolor=color,
+                font=dict(size=size_px,color="#132f44")))
+    
     centre = lig.positions.mean(axis=0)
     for res in pocket.residues:
         chain = res.atoms[0].chainID.strip()
@@ -86,7 +110,7 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13):
         hit = label in contacts
         if hit:
             active.append(res.resindex)
-        if label_mode == "Hidden" or (not hit and label_mode != "Whole pocket"):
+        if (details and hit) or label_mode == "Hidden" or (not hit and label_mode != "Whole pocket"):
             continue
         pos = res.atoms.positions.mean(axis=0)
         delta = pos-centre
@@ -102,13 +126,17 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13):
     def projected_y(a):
         return (a["x"]+a["y"]-2*a["z"])*4
 
-    if label_mode == "Contacting residues":
-        for side in (-68,68):
+    if details:
+        for a in annotations[:len(links)]:
+            a["ax"] = 90 if a["y"]-centre[1] >= a["x"]-centre[0] else -90
+            a["ay"] = -18 if projected_y(a) < (centre[0]+centre[1]-2*centre[2])*4 else 18
+    if details or label_mode == "Contacting residues":
+        for side in (-90,90,-68,68):
             lane = sorted((a for a in annotations if a["ax"]==side),key=projected_y)
             if not lane:
                 continue
             ideal = np.array([projected_y(a)+a["ay"] for a in lane])
-            gap = np.arange(len(lane))*(size_px+30)
+            gap = np.arange(len(lane))*(size_px+36)
             staggered = np.maximum.accumulate(ideal-gap)+gap
             staggered -= np.mean(staggered-ideal)
             for a, target in zip(lane,staggered):
@@ -136,7 +164,7 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13):
     axis = dict(visible=False)
     fig.update_layout(scene=dict(aspectmode="data", xaxis=axis,yaxis=axis,zaxis=axis,
                       annotations=annotations, camera=dict(projection=dict(type="orthographic"))),
-                      legend=dict(orientation="h"), height=600, margin=dict(l=0,r=0,t=0,b=0))
+                      legend=dict(orientation="h",itemclick=False,itemdoubleclick=False), height=730, margin=dict(l=0,r=0,t=0,b=0))
     return fig
 
 
@@ -144,7 +172,34 @@ def structure(result):
     a,b = st.columns([2,1])
     mode = a.selectbox("Residue labels",["Contacting residues","Whole pocket","Hidden"])
     size = b.slider("Residue label size",10,20,13)
-    st.caption(f"Frame {result.frame_ids[0]} · Highlighted residues match the active filters in this frame. Drag to rotate.")
-    st.plotly_chart(pocket_figure(result,mode,size), width="stretch",
-                    config={"toImageButtonOptions":{"scale":3,"filename":"binding-pocket"}})
-    st.caption("The pocket spans 6 Å. Lines connect atoms within 1.92 Å in the same residue and do not assign bond orders.")
+    details = st.toggle("Ligand atom names and distances", value=True)
+    from pocket_export import contact_rows, print_svg, png_bytes
+    links = contact_rows(result)
+    st.caption(f"Frame {result.frame_ids[0]} · {len(links)} matching interactions · Drag to rotate. Dashed lines are PLIP contacts.")
+    if not links:
+        st.info("No matching contacts in the first selected frame. Adjust the filters or choose a new start frame.")
+    fig = pocket_figure(result,mode,size,details)
+    st.plotly_chart(fig, width="stretch",key="pocket_plot",
+                    config={"toImageButtonOptions":{"format":"png","width":1500,"height":1200,"scale":3,"filename":"binding-pocket"}})
+    if links:
+        groups = dict.fromkeys((site,row.ligand_atom) for row,_,site in links if "," in row.ligand_atom)
+        if groups:
+            st.text("   ·   ".join(f"{site} = {atoms}" for site,atoms in groups))
+        if any(row.type == "Water bridge" for row,_,_ in links):
+            st.caption("Water bridges show the ligand–water distance.")
+        st.subheader("Publication figure")
+        st.caption("The print layout uses a fixed orthographic projection of the filtered contacts. For your rotated view, use the camera icon above (4500 × 3600 PNG).")
+        base = f"pocket-frame-{result.frame_ids[0]}"
+        if len(links)>14:
+            pages = (len(links)+13)//14
+            page = st.selectbox("Print panel (up to 14 contacts each)",range(1,pages+1))
+            links = links[(page-1)*14:page*14]
+            base += f"-panel-{page}"
+        svg = print_svg(result,fig,links)
+        st.image(svg,width="stretch")
+        a,b,c=st.columns(3)
+        import cairosvg
+        a.download_button("High-resolution PNG",png_bytes(svg),base+".png","image/png",width="stretch",on_click="ignore")
+        b.download_button("Vector SVG",svg.encode(),base+".svg","image/svg+xml",width="stretch",on_click="ignore")
+        c.download_button("Print PDF",cairosvg.svg2pdf(bytestring=svg.encode()),base+".pdf","application/pdf",width="stretch",on_click="ignore")
+    st.caption("Solid sticks indicate proximity within 1.92 Å in one residue. They do not assign bond orders.")

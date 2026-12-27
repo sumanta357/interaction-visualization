@@ -95,10 +95,34 @@ def test_filtered_group_occupancy(demo_result):
 def test_pocket_labels(demo_result):
     from views import pocket_figure
     _, result = demo_result
-    labels = {a.text for a in pocket_figure(result).layout.scene.annotations}
+    labels = {a.text for a in pocket_figure(result,details=False).layout.scene.annotations}
     assert labels == set(result.interactions.residue)
-    assert not pocket_figure(result,"Hidden").layout.scene.annotations
+    assert not pocket_figure(result,"Hidden",details=False).layout.scene.annotations
     assert len(pocket_figure(result,"Whole pocket").layout.scene.annotations) >= len(labels)
+
+
+def test_contact_geometry_and_print(demo_result):
+    from dataclasses import replace
+    from io import BytesIO
+    from PIL import Image
+    from pocket_export import contact_rows, print_svg, png_bytes, COLORS
+    from views import pocket_figure
+
+    _, result = demo_result
+    rows = contact_rows(result)
+    assert len(rows) == 9
+    for row,path,site in rows:
+        assert np.linalg.norm(path[0]-path[1]) == pytest.approx(row.distance_A,abs=.006)
+    fig = pocket_figure(result)
+    lines = [t for t in fig.data if t.mode=="lines+markers"]
+    assert len(lines)==9 and all(t.line.color==COLORS[t.name] for t in lines)
+    assert any("O24 · 4.00 Å" in a.text for a in fig.layout.scene.annotations)
+    sub = replace(result,interactions=result.interactions[result.interactions.type=="Hydrogen bond"])
+    assert contact_rows(sub)[0][2]=="O24"
+    svg = print_svg(result,fig,rows)
+    assert "O24" in svg and "4.00 Å" in svg and "TRP 279" in svg
+    with Image.open(BytesIO(png_bytes(svg))) as img:
+        assert img.width==4800 and abs(img.info["dpi"][0]-600)<1
 
 
 def test_xtc_trajectory_and_occupancy(tmp_path):
