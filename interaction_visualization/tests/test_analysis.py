@@ -6,7 +6,7 @@ import pytest
 from MDAnalysis.coordinates.XTC import XTCWriter
 
 from analysis import CUTOFF_A, analyze, inspect_trajectory
-from diagram import _heat, interaction_diagram
+from diagram import interaction_diagram
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo" / "1EVE_donepezil.pdb"
@@ -70,26 +70,35 @@ def test_interaction_diagram(demo_result):
     assert svg.startswith("<svg") and svg.endswith("</svg>")
     assert "class='bond-" in svg
     assert sum(1 for a in range(28) if f"class='atom-{a}'" in svg) == 4
-    contacted = int(result.residue_info["contacted"].sum())
-    atom_names = {name.strip() for value in result.interactions["ligand_atom"] for name in str(value).split(",") if name.strip()}
-    assert svg.count("stroke-dasharray=\"1.5 5.5\"") == contacted
-    assert svg.count("<title>") == contacted
-    assert "PHE 331A" in svg and "TRP 279A" in svg
-    assert "100%" in svg
-    assert "Lowest 3.52 Å" in svg and "PHE 331 (A)" in svg
-    assert "heat-cloud" not in svg and "heatCloud" not in svg
-    assert svg.count('class="heat-label"') == len(atom_names)
-    assert svg.count('class="ligand-contact"') == len(atom_names)
-    assert 'class="protein-atoms"' in svg and ">N</text>" in svg
-    assert "Protein atoms:" in svg
-    compact = interaction_diagram(result, show_atoms=False)
-    assert "ligand-contact" not in compact and "protein-atoms" not in compact
-    assert "Ligand atom heat" in svg and ">C12</text>" in svg
-    assert "Contact heat" in svg and 'url(#heatScale)' in svg and ">50%</text>" in svg
-    assert svg.count('class="heat-ring"') == contacted * 3
-    assert svg.count('stroke-width="2.4"') == contacted
-    assert _heat(0.0) == "#fef9c3" and _heat(1.0) == "#8f1d1c"
-    assert _heat(0.5) not in {_heat(0.0), _heat(1.0)}
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(svg)
+    links = [e.get("data-target") for e in root.iter() if e.get("data-target")]
+    sites = [e.get("data-site") for e in root.iter() if e.get("data-site")]
+    assert len(links) == 9
+    assert set(links) == set(sites) == {"C9","C10","C11","C12","N14","O24","C18","G1","G2"}
+    assert "N → O24" in svg and "CE2 → C12" in svg
+    assert "C1, C2, C3, C4, C5, C6" in svg
+    assert "PHE 331 (A)" in svg and "3.52 Å" in svg
+    assert "ligand-contact" not in interaction_diagram(result, show_atoms=False)
+
+
+def test_filtered_group_occupancy(demo_result):
+    from dataclasses import replace
+    _, result = demo_result
+    ring = result.interactions[result.interactions.type=="Pi-stacking"].iloc[:1]
+    svg = interaction_diagram(replace(result, interactions=pd.concat([ring, ring]),frames=2))
+    assert svg.count('class="contact-link"') == 1
+    assert svg.count('class="ligand-contact"') == 1
+    assert '>50%</text>' in svg and '>100%</text>' not in svg
+
+
+def test_pocket_labels(demo_result):
+    from views import pocket_figure
+    _, result = demo_result
+    labels = {a.text for a in pocket_figure(result).layout.scene.annotations}
+    assert labels == set(result.interactions.residue)
+    assert not pocket_figure(result,"Hidden").layout.scene.annotations
+    assert len(pocket_figure(result,"Whole pocket").layout.scene.annotations) >= len(labels)
 
 
 def test_xtc_trajectory_and_occupancy(tmp_path):

@@ -1,13 +1,10 @@
 # Interaction Visualization
 
-A PLIP ligand–protein contact view for a GROMACS trajectory: a 2D interaction diagram with a heat overlay from the MD frames.
+The contact map shows one line per distinct combination of residue, protein atom set, ligand site and interaction type. Each side label gives the minimum PLIP distance and the percentage of analysed frames containing that contact. Repeated events within one frame count once.
 
-- The ligand's 2D chemical structure is at the centre.
-- Each contacting residue is a badge around it, joined to the ligand atom (or group centre) it contacts by a line.
-- **Heat = share of analysed frames with a contact, shown on the residue.** Badge fill goes from pale yellow (rare) to deep red (every frame), and contour rings around the badge get more numerous and stronger as the residue contact becomes more persistent. The contact line is wider and more solid too.
-- A strip under the ring lists each contacted ligand atom with the percentage of analysed frames with a contact. Each residue badge also shows its percentage. 
-- Badge ring and line colour show the PLIP type. The badge also shows the residue name and the share of frames with a contact.
-- Hover a residue for PLIP type, lowest distance and frame count. Residues inside 6 Å with no PLIP interaction are not drawn.
+Ligand percentages include any matching interaction at that site. A group such as an aromatic ring gets one marker at its centre. The figure key lists its members. A group member only receives an individual label when it also has a single-atom contact. Ambiguous atom matches are omitted from the drawing with a warning and remain in the table.
+
+The 3D pocket labels contacting residues in the first selected frame by default. Choose **Whole pocket** to label nearby residues too, or **Hidden** to suppress labels.
 
 The app has a bundled 1EVE demo (acetylcholinesterase + donepezil, one frame). Upload a topology and a trajectory to analyse your own system.
 
@@ -62,14 +59,9 @@ gmx trjconv -s topol.tpr -f traj.xtc -o centered.xtc -pbc mol -center
 1. MDAnalysis reads the topology/trajectory and selects frames by stride.
 2. For each frame, the app writes a temporary PDB with all protein atoms, the selected ligand and waters near the ligand (within the 6 Å cutoff plus the ligand's own extent, and a small margin).
 3. PLIP (`PDBComplex`) analyses that PDB with `BS_DIST = 6.0`. Bulk water is left out only to speed up PLIP; waters near the ligand are kept for water bridges.
-4. Residues in the ring come from PLIP's binding site (`bs_res`), so they are exactly the protein residues with an atom inside the 6 Å cutoff.
+4. Nearby residues come from PLIP's binding site (`bs_res`), so they are exactly the protein residues with an atom inside the 6 Å cutoff.
 5. The contact matrix stores the lowest PLIP distance for each (ligand atom/group, residue) pair. Occupancy is the number of analysed frames with any PLIP interaction for that pair divided by the number of analysed frames.
-6. For the 2D diagram, OpenBabel reads the first analysed ligand frame and perceives bond orders. RDKit lays the ligand out in 2D and draws it as SVG. Residues with at least one PLIP interaction are placed around the ligand by contact direction, spaced evenly, and linked to the contacted atom.
-7. Heat per residue is the share of frames with any contact for that residue. Heat per ligand atom is the share of frames where the atom takes part in any PLIP contact. Hotter residues get a darker badge, stronger ring colour and 1 to 3 contour rings (rare to every frame). Ligand atom heat is listed in a fixed strip under the ring, so dense binding sites stay readable. The SVG has its own heat scale with 0–100% ticks in the top-left corner.
-
-PLIP uses the hydrogens already present when the structure has them. If the input has no hydrogens (for example a crystal PDB), PLIP adds polar hydrogens for its analysis. Adding hydrogens with OpenBabel can be non-deterministic; for repeatable hydrogen-bond results, use your protonated GROMACS topology/trajectory.
-
-### Distance reported for each PLIP interaction type
+6. For the 2D diagram, OpenBabel reads the first analysed ligand frame and perceives bond orders. RDKit lays the ligand out in 2D and draws it as SVG. Each protein contact is linked to its ligand atom or group centre.
 
 | PLIP type | Distance used in the heatmap |
 | --- | --- |
@@ -133,9 +125,9 @@ The tests use the bundled single-frame demo and a two-frame XTC made from it in 
 - A ligand split by a periodic boundary stops the run with an error. The rest of the PBC wrapping (protein, water) is not repaired. Whole, centred trajectories are required.
 - The demo is a crystal structure, not a simulation trajectory.
 - The 2D diagram uses the first analysed ligand frame for bond orders and 2D layout. It draws protein residues only: water molecules are not shown as separate badges, and water bridges appear as a contact on the protein residue. Ligand hydrogens are hidden.
-- Residue badges do not follow the exact 3D position; they are spread around the ligand, so the ordering follows the contact direction, not the binding-pocket geometry.
+- Residue rows follow the ordering of the target sites in 2D. Use the 3D view for spatial context.
 - The heat shows contact frequency across frames, not distance. Distance is in the hover text and the tables.
-- The 3D view shows the first selected frame and the unfiltered pocket. Connections indicate proximity only. The timeline includes frames with zero matching interactions.
+- The 3D view shows the first selected frame and highlights contacts matching the filters. Connections indicate proximity only. The timeline includes frames with zero matching interactions.
 
 ## Data and hosting
 

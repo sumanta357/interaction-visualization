@@ -160,7 +160,7 @@ if __name__ == "__main__":
         col.metric(title,value)
     mode = st.segmented_control("View",["Diagram","Heatmap","3D pocket","Timeline"],default="Diagram",label_visibility="collapsed") or "Diagram"
     if mode == "3D pocket":
-        views.structure(raw)
+        views.structure(result)
     elif df.empty:
         st.info("No matching interactions. Clear the filters or choose different frames.")
     elif mode == "Timeline":
@@ -171,15 +171,15 @@ if __name__ == "__main__":
         with st.container(border=True):
             a,b = st.columns([3,1])
             a.subheader(f"{raw.ligand_label} · {ligand.chain}")
-            a.caption("Fill shows occupancy. Outlines and lines show the most frequent interaction type. Drag to pan.")
+            a.caption("Each line connects a residue atom or group to a ligand site. G labels mark group centres. Drag to pan.")
             scale = b.slider("Label size (%)",80,125,100,5)
-            labels = st.toggle("Show ligand atom occupancy and residue atom names", value=True)
+            labels = st.toggle("Show atom labels and site occupancy", value=True)
 
             st.html(" &nbsp; &nbsp; ".join(f'<span style="color:{color}">●</span> {name}' for name,color in TYPE_COLORS.items() if name in set(df.type)))
             try:
                 svg = interaction_diagram(result,scale / 100,labels)
                 if dark:
-                    svg = svg.replace('fill="#ffffff"','fill="#142739"').replace("#64748b","#acc3ce").replace("#000000","#eaf5f8")
+                    svg = svg.replace('fill="#ffffff"','fill="#142739"').replace("#64748b","#acc3ce").replace("#000000","#eaf5f8").replace('fill="#14212b"','fill="#edf7fa"').replace("#f5f8fa","#213b4a").replace("#345266","#d0e4ec").replace("#005f59","#8ce2d5").replace("#006b64","#8ce2d5")
                 views.viewport(svg)
             except Exception as exc:
                 st.warning(f"Diagram unavailable. {exc}")

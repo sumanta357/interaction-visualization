@@ -3,49 +3,66 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
+
 from html import escape
 
 import numpy as np
 
-from analysis import AnalysisResult, _res_label
+from analysis import AnalysisResult
 
 BG = "#ffffff"
 INK = "#14212b"
 MUTED = "#64748b"
 FONT = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
 TYPE_COLORS = {
-    "Hydrophobic": "#16a34a",
+    "Hydrophobic": "#008675",
     "Hydrogen bond": "#2563eb",
     "Water bridge": "#0ea5e9",
-    "Pi-stacking": "#d97706",
+    "Pi-stacking": "#c96600",
     "Pi-cation": "#9333ea",
     "Salt bridge": "#dc2626",
     "Halogen bond": "#0d9488",
     "Metal complex": "#64748b",
 }
-HEAT_STOPS = [(0.0, "#fef9c3"), (0.3, "#fde047"), (0.55, "#fb923c"), (0.8, "#dc4a0f"), (1.0, "#8f1d1c")]
-WIDTH, HEIGHT = 1000, 760
-LIG_W, LIG_H = 560, 420
+WIDTH, HEIGHT = 1100, 760
+LIG_W, LIG_H = 620, 440
 CX, CY = WIDTH / 2, HEIGHT / 2
-RX, RY = 450.0, 312.0
+def percent(value):
+    return f"{value*100:.1f}".removesuffix(".0")+"%"
 
 
-def _atom_labels(atom_xy, atom_heat, bonds, scale):
+def _curve(start, y, ax, ay, sign, obstacles):
+    """Choose a cubic leader that avoids other highlighted atoms and ring centres."""
+    t = np.linspace(0, 1, 85)[:, None]
+    basis = np.hstack(((1-t)**3, 3*t*(1-t)**2, 3*t*t*(1-t), t**3))
+    best = None
+    for bend in (0, -35, 35, -70, 70, -115, 115):
+        ctrl = [(start,y),(start+sign*65,y),(ax-sign*55,ay+bend),(ax,ay)]
+        points = basis @ ctrl
+        clearance = min((np.linalg.norm(points-pt,axis=1).min() for pt in obstacles),default=30)
+        cost = abs(bend) + 15*max(0,19-clearance)
+        if best is None or cost < best[0]:
+            best = cost, ctrl, points
+    _, ctrl, points = best
+    return "M" + " C".join(["%g %g"%ctrl[0], " ".join("%g %g"%p for p in ctrl[1:])]), points
+
+
+def _atom_labels(atom_xy, atom_heat, bonds, scale, routes):
     """Attach each occupancy to its exact atom, preferring space clear of bonds."""
     occupied = []
     leaders, labels = [], []
     points = np.array([np.linspace(atom_xy[a], atom_xy[b], 10)
                        for a, b in bonds if a in atom_xy and b in atom_xy]).reshape(-1, 2)
-    font = 12 * scale
+    points = np.vstack([points, *routes])
+    font = 13 * scale
     for name, heat in atom_heat.items():
         x, y = atom_xy[name]
-        w, h = max(36, font * (0.74 * max(len(name), 4) + .6)), 2.55 * font
+        w, h = max(36, font * (0.74 * max(len(name), 5) + .6)), 2.55 * font
         choices = []
         for radius in (32, 41, 52, 65, 80, 100, 125):
             for theta in np.arange(24) * math.pi / 12:
                 cx, cy = x + radius * math.cos(theta), y + radius * math.sin(theta)
-                if not (135 < cx < WIDTH - 135 and 160 < cy < HEIGHT - 160):
+                if not (245 < cx < WIDTH - 245 and 160 < cy < HEIGHT - 160):
                     continue
                 if any(abs(cx-u) < (w+ow)/2+3 and abs(cy-v) < (h+oh)/2+3
                        for u,v,ow,oh in occupied):
@@ -58,7 +75,7 @@ def _atom_labels(atom_xy, atom_heat, bonds, scale):
         _, cx, cy = min(choices, default=(0,x,y-32))
         occupied.append((cx,cy,w,h))
         leaders.append(f'<path d="M{x:.1f} {y:.1f} L{cx:.1f} {cy:.1f}" stroke="#07867c" stroke-width="1.4"/><circle cx="{x:.1f}" cy="{y:.1f}" r="2.6" fill="#07867c"/>')
-        labels.append(f'<g class="ligand-contact" transform="translate({cx:.1f},{cy:.1f})" font-family="{FONT}" font-size="{font}" font-weight="700" text-anchor="middle"><rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" rx="5" fill="#effcf9" stroke="#07867c"/><text y="{-font*.12}" fill="#103748">{escape(name)}</text><text y="{font*.93}" fill="#006258">{heat:.0%}</text></g>')
+        labels.append(f'<g class="ligand-contact" data-site="{escape(name)}" transform="translate({cx:.1f},{cy:.1f})" font-family="{FONT}" font-size="{font}" font-weight="700" text-anchor="middle"><rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" rx="5" fill="#effcf9" stroke="#07867c"/><text y="{-font*.12}" fill="#103748">{escape(name)}</text><text y="{font*.93}" fill="#006258">{percent(heat)}</text></g>')
     return "".join(leaders + labels)
 
 
@@ -96,112 +113,77 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True
             point = drawer.GetDrawCoords(idx)
             atom_xy[name] = (x0 + point.x, y0 + point.y)
     frame_count = max(int(result.frames), 1)
-    atom_frames = {}
-    for _, row in result.interactions.iterrows():
-        for name in str(row["ligand_atom"]).split(","):
-            name = name.strip()
-            if name in atom_xy:
-                atom_frames.setdefault(name, set()).add(int(row["frame"]))
-    groups = []
-    for residue, group in result.interactions.groupby("residue", sort=False):
-        types = Counter(group["type"])
-        dominant = types.most_common(1)[0][0]
-        names = {name.strip() for value in group["ligand_atom"] for name in str(value).split(",") if name.strip()}
-        points = [atom_xy[name] for name in names if name in atom_xy]
-        anchor = (float(np.mean([p[0] for p in points])), float(np.mean([p[1] for p in points]))) if points else (CX, CY)
-        first = group.iloc[0]
-        groups.append({"restype": str(first["residue_restype"]).strip(), "resnr": int(first["residue_resnr"]), "chain": str(first["residue_chain"]).strip(), "types": list(types), "color": TYPE_COLORS.get(dominant, MUTED), "seen": int(group["frame"].nunique()), "min_dist": float(group["distance_A"].min()), "anchor": anchor})
-        groups[-1]["atoms"] = list(dict.fromkeys(
-            a.strip() for names in group["residue_atom"] for a in str(names).split(",") if a.strip()))
-    n = len(groups)
-    groups.sort(key=lambda g: math.atan2(g["anchor"][1] - CY, g["anchor"][0] - CX))
-    start = math.atan2(groups[0]["anchor"][1] - CY, groups[0]["anchor"][0] - CX)
-    for i, group in enumerate(groups):
-        group["theta"] = start + i * 2 * math.pi / n
-    diffs = [math.atan2(g["anchor"][1] - CY, g["anchor"][0] - CX) - g["theta"] for g in groups]
-    shift = math.atan2(sum(math.sin(d) for d in diffs), sum(math.cos(d) for d in diffs))
-    for group in groups:
-        group["theta"] += shift
-        group["heat"] = group["seen"] / frame_count
-    r_badge = float(np.clip(400 / n, 15, 33))
-    font1 = float(np.clip(r_badge * 0.38, 7.5, 12.5))
-    font2 = float(np.clip(r_badge * 0.30, 6.5, 10.0))
-    font1 *= label_scale
-    font2 *= label_scale
-    stops = "".join(f'<stop offset="{t * 100:.0f}%" stop-color="{c}"/>' for t, c in HEAT_STOPS)
-    atom_heat = {name: len(frames) / frame_count for name, frames in atom_frames.items()}
-    grid = sorted(atom_heat.items(), key=lambda item: (-item[1], item[0]))
-    extra = max(math.ceil(len(g["atoms"])/3) for g in groups) if show_atoms else 0
-    cols, chip_w, chip_h, gap, strip_y = 7, 128, 24, 8, 785 + 17*extra
-    rows = max(1, math.ceil(len(grid) / cols))
-    total_h = strip_y + rows * (chip_h + 6) + 6
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {total_h}" width="{WIDTH}" height="{total_h}" role="img" aria-label="2D ligand interaction diagram with heat overlay">', "<defs>", f'<linearGradient id="heatScale" x1="0" y1="0" x2="1" y2="0">{stops}</linearGradient>', "</defs>", f'<rect width="{WIDTH}" height="{total_h}" rx="18" fill="{BG}"/>']
-    parts.append(f'<g transform="translate({x0:.1f},{y0:.1f})">{inner}</g>')
-    parts.append(f'<text x="30" y="21" font-family="{FONT}" font-size="10.5" font-weight="700" fill="{MUTED}">Contact heat · share of frames</text><rect x="30" y="28" width="210" height="8" rx="4" fill="url(#heatScale)"/>')
-    for tick in (0, 25, 50, 75, 100):
-        tx = 30 + 210 * tick / 100
-        parts.append(f'<rect x="{tx - 0.5:.1f}" y="36" width="1" height="5" fill="{MUTED}"/><text x="{tx:.1f}" y="53" text-anchor="{"start" if tick == 0 else "end" if tick == 100 else "middle"}" font-family="{FONT}" font-size="9" font-weight="600" fill="{MUTED}">{tick}%</text>')
-    for group in groups:
-        bx = CX + RX * math.cos(group["theta"])
-        by = CY + RY * math.sin(group["theta"])
-        ax, ay = group["anchor"]
-        dx, dy = ax - bx, ay - by
-        length = math.hypot(dx, dy) or 1.0
-        sx = bx + dx / length * (r_badge + 8)
-        sy = by + dy / length * (r_badge + 8)
-        color = group["color"]
-        heat = group["heat"]
-        parts.append(f'<line x1="{sx:.1f}" y1="{sy:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="{color}" stroke-width="{1.6 + 1.8 * heat:.1f}" stroke-linecap="round" opacity="{0.45 + 0.55 * heat:.2f}" stroke-dasharray="1.5 5.5"/>')
-        parts.append(f'<circle cx="{ax:.1f}" cy="{ay:.1f}" r="3.2" fill="{color}"/>')
-        chain = group["chain"]
-        badge_text = f'{group["restype"]} {group["resnr"]}{chain if len(chain) == 1 else ""}'
-        percent = f'{heat * 100:.0f}%'
-        label = _res_label(group["restype"], group["resnr"], chain)
-        title = f'{label} · {", ".join(group["types"])}\nLowest {group["min_dist"]:.2f} Å · {group["seen"]}/{frame_count} frames ({percent})'
-        fill = _heat(heat)
-        text_color = _text_on(fill)
-        parts.append("<g>")
-        title += "\nProtein atoms: " + ", ".join(group["atoms"])
-        parts.append(f"<title>{escape(title)}</title>")
-        for ring in range(1 + min(2, int(heat * 3))):
-            rr = r_badge + 8 + 6.5 * ring
-            parts.append(f'<circle class="heat-ring" cx="{bx:.1f}" cy="{by:.1f}" r="{rr:.1f}" fill="none" stroke="{fill}" stroke-width="{3.0 - 0.7 * ring - 0.6 * (1 - heat):.1f}" opacity="{max(0.25, 0.9 - 0.25 * ring - 0.35 * (1 - heat)):.2f}"/>')
-        parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{r_badge + 3.5:.1f}" fill="none" stroke="{color}" stroke-width="3.2" stroke-dasharray="4 4"/>')
-        parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{r_badge:.1f}" fill="{fill}" stroke="{color}" stroke-width="2.4"/>')
-        parts.append(f'<text x="{bx:.1f}" y="{by - 3:.1f}" text-anchor="middle" font-family="{FONT}" font-size="{font1:.1f}" font-weight="700" fill="{text_color}">{escape(badge_text)}</text>')
-        parts.append(f'<text x="{bx:.1f}" y="{by + font2 + 3:.1f}" text-anchor="middle" font-family="{FONT}" font-size="{font2:.1f}" font-weight="700" fill="{text_color}">{percent}</text>')
-        if show_atoms:
-            tx = min(WIDTH - 70, max(70, bx))
-            for j in range(0, len(group["atoms"]), 3):
-                atoms = " · ".join(group["atoms"][j:j+3])
-                ty = by + r_badge + 31 + 17*(j//3)
-                parts.append(f'<g class="protein-atoms" transform="translate({tx:.1f},{ty:.1f})"><rect x="-65" y="-12" width="130" height="16" rx="4" fill="#e9f0f6"/><text text-anchor="middle" font-family="{FONT}" font-size="{min(12*label_scale,175/len(atoms))}" font-weight="700" fill="#16344c">{escape(atoms)}</text></g>')
-        parts.append("</g>")
-    if show_atoms:
-        bonds = [(atom_names[b.GetBeginAtomIdx()], atom_names[b.GetEndAtomIdx()]) for b in mol.GetBonds()]
-        parts.append(_atom_labels(atom_xy, atom_heat, bonds, label_scale))
-    parts.append(f'<text x="30" y="{strip_y - 12}" font-family="{FONT}" font-size="10.5" font-weight="700" fill="{MUTED}">Ligand atom heat · share of frames</text>')
-    for i, (name, heat) in enumerate(grid):
-        cx0 = 30 + (i % cols) * (chip_w + gap)
-        cy0 = strip_y + (i // cols) * (chip_h + 6)
-        fill = _heat(heat)
-        text_color = _text_on(fill)
-        parts.append(f'<g class="heat-label"><rect x="{cx0:.1f}" y="{cy0:.1f}" width="{chip_w}" height="{chip_h}" rx="7" fill="{fill}" stroke="#d6d1c4" stroke-width="1"/><text x="{cx0 + 9:.1f}" y="{cy0 + 16:.1f}" font-family="{FONT}" font-size="10.5" font-weight="750" fill="{text_color}">{escape(name)}</text><text x="{cx0 + chip_w - 9:.1f}" y="{cy0 + 16:.1f}" text-anchor="end" font-family="{FONT}" font-size="10.5" font-weight="750" fill="{text_color}">{heat * 100:.0f}%</text></g>')
+    links = []
+    groups = {}
+    targets = {}
+    seen = {}
+    unmatched = []
+    keys = ["residue", "type", "ligand_atom", "residue_atom"]
+    for (res, kind, site, protein), rows in result.interactions.groupby(keys, sort=False):
+        names = tuple(dict.fromkeys(a.strip() for a in site.split(",") if a.strip()))
+        if not names or any(atom_names.count(a) != 1 for a in names):
+            unmatched.append(site)
+            continue
+        key = names[0] if len(names)==1 else groups.setdefault(tuple(sorted(names,key=atom_names.index)), f"G{len(groups)+1}")
+        xy = np.mean([atom_xy[a] for a in names], axis=0)
+        targets[key] = tuple(xy)
+        seen.setdefault(key,set()).update(rows.frame)
+        links.append((xy, res, kind, key, protein, rows.frame.nunique()/frame_count, rows.distance_A.min()))
+    links.sort(key=lambda r:r[0][0])
+    mid = (len(links)+1)//2
+    pitch = 100 * max(label_scale,1)
+    body = max(490, mid*pitch)
+    offset = 90 + body/2 - CY
+    footer = 90 + body
+    height = footer + 66 + 24*len(groups) + (28 if unmatched else 0)
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" width="{WIDTH}" height="{height}" role="img" aria-label="Ligand contact map" font-family="{FONT}">',
+             f'<rect width="{WIDTH}" height="{height}" fill="#ffffff"/>']
+    def text(x,y,value,size=14,color=INK,weight=500,anchor="start"):
+        parts.append(f'<text x="{x}" y="{y}" fill="{color}" font-size="{size}" font-weight="{weight}" text-anchor="{anchor}">{escape(str(value))}</text>')
+    def rule(y):
+        parts.append(f'<path d="M24 {y} H1076" stroke="#cad7dc"/>')
+    text(24,36,result.ligand_label + "   /   Interaction map",23,INK,700)
+    text(24,62,f"{frame_count} analysed frame" + ("s" if frame_count!=1 else "") + "   ·   Minimum distance in Å   ·   Occupancy by frame",14,MUTED)
+    rule(78)
+    paths, markers, routes = [], [], []
+    for side, subset in enumerate([links[:mid],links[mid:]]):
+        subset.sort(key=lambda r:r[0][1])
+        for i,(xy,res,kind,key,protein,heat,distance) in enumerate(subset):
+            ax,ay = xy
+            ay += offset
+            y = 90 + body*(i+.5)/len(subset)
+            left = WIDTH-212 if side else 24
+            start = left if side else left+188
+            color = TYPE_COLORS.get(kind,MUTED)
+            sign = -1 if side else 1
+            others = [(x,v+offset) for k,(x,v) in targets.items() if k!=key]
+            path, route = _curve(start,y,ax,ay,sign,others)
+            routes.append(route - [0,offset])
+            dash = {"Hydrophobic":"3 5","Pi-stacking":"10 4","Pi-cation":"10 3 2 3","Water bridge":"2 3"}.get(kind,"none")
+            paths.append(f'<path class="contact-link" data-target="{escape(key)}" d="{path}" fill="none" stroke="{color}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="{dash}"><title>{escape(res)} · {escape(protein)} → {escape(key)} · {escape(kind)} · {distance:.2f} Å · {heat:.1%}</title></path>')
+            markers.append(f'<circle cx="{ax}" cy="{ay}" r="{9 if key in groups.values() else 5}" stroke="{color}" stroke-width="2.4" fill="none"/>')
+            parts.append(f'<rect x="{left}" y="{y-41}" width="188" height="82" rx="8" fill="#f5f8fa" stroke="#dae3e9"/><rect x="{start-2}" y="{y-30}" width="4" height="60" rx="2" fill="{color}"/>')
+            text(left+10,y-19,res,min(16*label_scale,157/max(len(res),1)),INK,700)
+            text(left+177,y-19,percent(heat),14,"#005f59",700,"end")
+            text(left+10,y+2,kind,13,INK,600)
+            text(left+177,y+2,f"{distance:.2f} Å",13,INK,600,"end")
+            if show_atoms:
+                detail = protein.replace(",", " ") + " → " + key
+                text(left+10,y+24,detail,min(13*label_scale,253/max(len(detail),1)),"#345266",600)
+            parts.append(f'<rect x="{left+9}" y="{y+35}" width="{170*heat}" height="3" fill="{color}"/>')
+    parts.extend(paths)
+    parts.append(f'<g transform="translate({x0},{y0+offset})">{inner}</g>')
+    parts.extend(markers)
+    if show_atoms and targets:
+        bonds = [(atom_names[b.GetBeginAtomIdx()],atom_names[b.GetEndAtomIdx()]) for b in mol.GetBonds()]
+        heat = {key:len(ids)/frame_count for key,ids in seen.items()}
+        parts.append(f'<g transform="translate(0,{offset})">' + _atom_labels({**atom_xy,**targets},heat,bonds,label_scale,routes) + '</g>')
+    rule(footer)
+    text(24,footer+25,"Contact bars show pair occupancy. Ligand labels count frames with any contact at that site.",14,INK,600)
+    text(24,footer+47,"Protein atoms → ligand site    ·    Circles mark contact positions    ·    PLIP 3.0.2",13,MUTED)
+    for i,(members,code) in enumerate(groups.items()):
+        text(24,footer+70+i*24,f"{code}   Group centre   /   " + ", ".join(members),14,"#006b64",600)
+    if unmatched:
+        text(24,height-10,f"{len(unmatched)} contact(s) without a unique atom match omitted. See interaction table.",13,"#ad4312")
     parts.append("</svg>")
     return "".join(parts)
-
-
-def _heat(value: float) -> str:
-    value = min(max(value, 0.0), 1.0)
-    for (t0, c0), (t1, c1) in zip(HEAT_STOPS, HEAT_STOPS[1:]):
-        if value <= t1:
-            f = (value - t0) / (t1 - t0)
-            a = (int(c0[i:i + 2], 16) for i in (1, 3, 5))
-            b = (int(c1[i:i + 2], 16) for i in (1, 3, 5))
-            return "#%02x%02x%02x" % tuple(round(x + (y - x) * f) for x, y in zip(a, b))
-    return HEAT_STOPS[-1][1]
-
-
-def _text_on(color: str) -> str:
-    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    return "#ffffff" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5 else INK
