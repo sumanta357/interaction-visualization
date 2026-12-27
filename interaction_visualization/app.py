@@ -114,10 +114,11 @@ if __name__ == "__main__":
         clicked = st.button(f"Analyse {limit} frame" + ("s" if limit != 1 else ""),type="primary",width="stretch")
         st.caption("For the full interface theme, open Settings → Theme in the app menu.")
     params = dict(ligand_index=ligand.index, start=start, stride=stride, max_frames=limit)
-    if state.get("settings") != params:
+    stale = "result" in state and not hasattr(state.result, "contact_paths")
+    if stale or state.get("settings") != params:
         state.pop("result",None)
     @st.cache_data(show_spinner="Loading the 1EVE demo…", max_entries=1)
-    def demo_analysis(options):
+    def demo_analysis(options, schema_version):
         """Cache the demo with its PLIP contact coordinates."""
         # Cached calls must never mutate a Streamlit element from the caller.
         return run((str(DEMO), None), options, lambda done, seconds: None)
@@ -129,7 +130,7 @@ if __name__ == "__main__":
             bar.progress(done / limit, text=f"Analysing frame {min(done+1, limit)} of {limit} · {seconds:.1f} s elapsed")
         try:
             with source() as paths:
-                state.result = demo_analysis(params) if demo else run(paths, params, update)
+                state.result = demo_analysis(params, "contact-paths-v1") if demo else run(paths, params, update)
             state.settings = params
             for k in ("types","residues","minimum","distance"):
                 state.pop(k,None)
@@ -140,7 +141,8 @@ if __name__ == "__main__":
             if bar is not None:
                 bar.empty()
     if "result" not in state:
-        st.info("Select a ligand and click Analyse in the sidebar.")
+        st.info("The 3D view now needs contact coordinates. Click Analyse again to refresh your results."
+                if stale else "Select a ligand and click Analyse in the sidebar.")
         st.stop()
 
     raw = state.result
