@@ -1,5 +1,5 @@
+"""Interactive contact explorer."""
 if __name__ == "__main__":
-    """Interactive contact explorer."""
     from dataclasses import replace
     from pathlib import Path
 
@@ -116,13 +116,14 @@ if __name__ == "__main__":
     params = dict(ligand_index=ligand.index, start=start, stride=stride, max_frames=limit)
     if state.get("settings") != params:
         state.pop("result",None)
-    @st.cache_data(show_spinner=False, max_entries=1)
+    @st.cache_data(show_spinner="Loading the 1EVE demo…", max_entries=1)
     def demo_analysis(options):
-        return run((str(DEMO), None), options, update)
+        # Cached calls must never mutate a Streamlit element from the caller.
+        return run((str(DEMO), None), options, lambda done, seconds: None)
 
     if clicked or (demo and "result" not in state):
         state.pop("result",None)
-        bar = st.progress(0)
+        bar = None if demo else st.progress(0)
         def update(done, seconds):
             bar.progress(done / limit, text=f"Analysing frame {min(done+1, limit)} of {limit} · {seconds:.1f} s elapsed")
         try:
@@ -135,7 +136,8 @@ if __name__ == "__main__":
             st.error(f"Analysis failed. {exc}")
             st.stop()
         finally:
-            bar.empty()
+            if bar is not None:
+                bar.empty()
     if "result" not in state:
         st.info("Select a ligand and click Analyse in the sidebar.")
         st.stop()
