@@ -97,6 +97,22 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13):
             ay=-30 if 2*delta[2]>delta[0]+delta[1] else 30,bgcolor="#ffffff",borderpad=3,
             bordercolor="#89bcb9" if hit else "#cdd7dd",
             font=dict(size=size_px,color="#064e48" if hit else "#455d71")))
+    # Stagger nearby labels on each side of the default orthographic view.
+    # Orthographic projection onto the camera's vertical axis is (1,1,-2).
+    def projected_y(a):
+        return (a["x"]+a["y"]-2*a["z"])*4
+
+    if label_mode == "Contacting residues":
+        for side in (-68,68):
+            lane = sorted((a for a in annotations if a["ax"]==side),key=projected_y)
+            if not lane:
+                continue
+            ideal = np.array([projected_y(a)+a["ay"] for a in lane])
+            gap = np.arange(len(lane))*(size_px+30)
+            staggered = np.maximum.accumulate(ideal-gap)+gap
+            staggered -= np.mean(staggered-ideal)
+            for a, target in zip(lane,staggered):
+                a["ay"] = float(target-projected_y(a))
     focus = np.isin(pocket.resindices, active)
     for group, name, color, size in [(pocket[~focus], "Pocket", "#a6b6c6", 3),
                                     (pocket[focus], "Contacts", "#007c74", 5),
