@@ -79,6 +79,11 @@ def test_interaction_diagram(demo_result):
     assert "Lowest 3.52 Å" in svg and "PHE 331 (A)" in svg
     assert "heat-cloud" not in svg and "heatCloud" not in svg
     assert svg.count('class="heat-label"') == len(atom_names)
+    assert svg.count('class="ligand-contact"') == len(atom_names)
+    assert 'class="protein-atoms"' in svg and ">N</text>" in svg
+    assert "Protein atoms:" in svg
+    compact = interaction_diagram(result, show_atoms=False)
+    assert "ligand-contact" not in compact and "protein-atoms" not in compact
     assert "Ligand atom heat" in svg and ">C12</text>" in svg
     assert "Contact heat" in svg and 'url(#heatScale)' in svg and ">50%</text>" in svg
     assert svg.count('class="heat-ring"') == contacted * 3

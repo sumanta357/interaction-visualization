@@ -171,10 +171,11 @@ if __name__ == "__main__":
             a.subheader(f"{raw.ligand_label} · {ligand.chain}")
             a.caption("Fill shows occupancy. Outlines and lines show the most frequent interaction type. Drag to pan.")
             scale = b.slider("Label size (%)",80,125,100,5)
+            labels = st.toggle("Show ligand atom occupancy and residue atom names", value=True)
 
             st.html(" &nbsp; &nbsp; ".join(f'<span style="color:{color}">●</span> {name}' for name,color in TYPE_COLORS.items() if name in set(df.type)))
             try:
-                svg = interaction_diagram(result,scale / 100)
+                svg = interaction_diagram(result,scale / 100,labels)
                 if dark:
                     svg = svg.replace('fill="#ffffff"','fill="#142739"').replace("#64748b","#acc3ce").replace("#000000","#eaf5f8")
                 views.viewport(svg)

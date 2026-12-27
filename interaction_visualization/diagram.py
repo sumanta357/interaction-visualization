@@ -31,7 +31,38 @@ CX, CY = WIDTH / 2, HEIGHT / 2
 RX, RY = 450.0, 312.0
 
 
-def interaction_diagram(result: AnalysisResult, label_scale=1.0) -> str:
+def _atom_labels(atom_xy, atom_heat, bonds, scale):
+    """Attach each occupancy to its exact atom, preferring space clear of bonds."""
+    occupied = []
+    leaders, labels = [], []
+    points = np.array([np.linspace(atom_xy[a], atom_xy[b], 10)
+                       for a, b in bonds if a in atom_xy and b in atom_xy]).reshape(-1, 2)
+    font = 12 * scale
+    for name, heat in atom_heat.items():
+        x, y = atom_xy[name]
+        w, h = max(36, font * (0.74 * max(len(name), 4) + .6)), 2.55 * font
+        choices = []
+        for radius in (32, 41, 52, 65, 80, 100, 125):
+            for theta in np.arange(24) * math.pi / 12:
+                cx, cy = x + radius * math.cos(theta), y + radius * math.sin(theta)
+                if not (135 < cx < WIDTH - 135 and 160 < cy < HEIGHT - 160):
+                    continue
+                if any(abs(cx-u) < (w+ow)/2+3 and abs(cy-v) < (h+oh)/2+3
+                       for u,v,ow,oh in occupied):
+                    continue
+                delta = np.abs(points - [cx,cy]) - [w/2,h/2]
+                clearance = np.max(delta,axis=1).min(initial=15)
+                choices.append((radius - 0.5 * clearance + 20 * max(0, 7-clearance),cx,cy))
+            if choices and min(choices)[0] < radius:
+                break
+        _, cx, cy = min(choices, default=(0,x,y-32))
+        occupied.append((cx,cy,w,h))
+        leaders.append(f'<path d="M{x:.1f} {y:.1f} L{cx:.1f} {cy:.1f}" stroke="#07867c" stroke-width="1.4"/><circle cx="{x:.1f}" cy="{y:.1f}" r="2.6" fill="#07867c"/>')
+        labels.append(f'<g class="ligand-contact" transform="translate({cx:.1f},{cy:.1f})" font-family="{FONT}" font-size="{font}" font-weight="700" text-anchor="middle"><rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" rx="5" fill="#effcf9" stroke="#07867c"/><text y="{-font*.12}" fill="#103748">{escape(name)}</text><text y="{font*.93}" fill="#006258">{heat:.0%}</text></g>')
+    return "".join(leaders + labels)
+
+
+def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True) -> str:
     if result.interactions.empty:
         raise ValueError("No PLIP interaction to draw")
     from openbabel import openbabel as ob
@@ -80,6 +111,8 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0) -> str:
         anchor = (float(np.mean([p[0] for p in points])), float(np.mean([p[1] for p in points]))) if points else (CX, CY)
         first = group.iloc[0]
         groups.append({"restype": str(first["residue_restype"]).strip(), "resnr": int(first["residue_resnr"]), "chain": str(first["residue_chain"]).strip(), "types": list(types), "color": TYPE_COLORS.get(dominant, MUTED), "seen": int(group["frame"].nunique()), "min_dist": float(group["distance_A"].min()), "anchor": anchor})
+        groups[-1]["atoms"] = list(dict.fromkeys(
+            a.strip() for names in group["residue_atom"] for a in str(names).split(",") if a.strip()))
     n = len(groups)
     groups.sort(key=lambda g: math.atan2(g["anchor"][1] - CY, g["anchor"][0] - CX))
     start = math.atan2(groups[0]["anchor"][1] - CY, groups[0]["anchor"][0] - CX)
@@ -98,7 +131,8 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0) -> str:
     stops = "".join(f'<stop offset="{t * 100:.0f}%" stop-color="{c}"/>' for t, c in HEAT_STOPS)
     atom_heat = {name: len(frames) / frame_count for name, frames in atom_frames.items()}
     grid = sorted(atom_heat.items(), key=lambda item: (-item[1], item[0]))
-    cols, chip_w, chip_h, gap, strip_y = 7, 128, 24, 8, 754
+    extra = max(math.ceil(len(g["atoms"])/3) for g in groups) if show_atoms else 0
+    cols, chip_w, chip_h, gap, strip_y = 7, 128, 24, 8, 785 + 17*extra
     rows = max(1, math.ceil(len(grid) / cols))
     total_h = strip_y + rows * (chip_h + 6) + 6
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {total_h}" width="{WIDTH}" height="{total_h}" role="img" aria-label="2D ligand interaction diagram with heat overlay">', "<defs>", f'<linearGradient id="heatScale" x1="0" y1="0" x2="1" y2="0">{stops}</linearGradient>', "</defs>", f'<rect width="{WIDTH}" height="{total_h}" rx="18" fill="{BG}"/>']
@@ -127,6 +161,7 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0) -> str:
         fill = _heat(heat)
         text_color = _text_on(fill)
         parts.append("<g>")
+        title += "\nProtein atoms: " + ", ".join(group["atoms"])
         parts.append(f"<title>{escape(title)}</title>")
         for ring in range(1 + min(2, int(heat * 3))):
             rr = r_badge + 8 + 6.5 * ring
@@ -135,7 +170,16 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0) -> str:
         parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{r_badge:.1f}" fill="{fill}" stroke="{color}" stroke-width="2.4"/>')
         parts.append(f'<text x="{bx:.1f}" y="{by - 3:.1f}" text-anchor="middle" font-family="{FONT}" font-size="{font1:.1f}" font-weight="700" fill="{text_color}">{escape(badge_text)}</text>')
         parts.append(f'<text x="{bx:.1f}" y="{by + font2 + 3:.1f}" text-anchor="middle" font-family="{FONT}" font-size="{font2:.1f}" font-weight="700" fill="{text_color}">{percent}</text>')
+        if show_atoms:
+            tx = min(WIDTH - 70, max(70, bx))
+            for j in range(0, len(group["atoms"]), 3):
+                atoms = " · ".join(group["atoms"][j:j+3])
+                ty = by + r_badge + 31 + 17*(j//3)
+                parts.append(f'<g class="protein-atoms" transform="translate({tx:.1f},{ty:.1f})"><rect x="-65" y="-12" width="130" height="16" rx="4" fill="#e9f0f6"/><text text-anchor="middle" font-family="{FONT}" font-size="{min(12*label_scale,175/len(atoms))}" font-weight="700" fill="#16344c">{escape(atoms)}</text></g>')
         parts.append("</g>")
+    if show_atoms:
+        bonds = [(atom_names[b.GetBeginAtomIdx()], atom_names[b.GetEndAtomIdx()]) for b in mol.GetBonds()]
+        parts.append(_atom_labels(atom_xy, atom_heat, bonds, label_scale))
     parts.append(f'<text x="30" y="{strip_y - 12}" font-family="{FONT}" font-size="10.5" font-weight="700" fill="{MUTED}">Ligand atom heat · share of frames</text>')
     for i, (name, heat) in enumerate(grid):
         cx0 = 30 + (i % cols) * (chip_w + gap)
