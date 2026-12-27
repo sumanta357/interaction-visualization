@@ -93,8 +93,8 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13):
         # Leaders are screen offsets anchored to each residue's 3D centroid.
         annotations.append(dict(x=float(pos[0]),y=float(pos[1]),z=float(pos[2]),
             text=escape(label),showarrow=True,arrowhead=0,arrowwidth=1,
-            arrowcolor="#638090",ax=46 if delta[0] >= delta[1] else -46,
-            ay=-34 if delta[2]>0 else 34,bgcolor="#ffffff",borderpad=3,
+            arrowcolor="#839ca9",ax=68 if delta[1] >= delta[0] else -68,
+            ay=-30 if 2*delta[2]>delta[0]+delta[1] else 30,bgcolor="#ffffff",borderpad=3,
             bordercolor="#89bcb9" if hit else "#cdd7dd",
             font=dict(size=size_px,color="#064e48" if hit else "#455d71")))
     focus = np.isin(pocket.resindices, active)
