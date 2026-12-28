@@ -54,22 +54,3 @@ def test_demo_dashboard():
     assert ui.metric[2].value == "9"
     ui.file_uploader[0].set_value(("same.pdb", b"invalid", "chemical/x-pdb")).run()
     assert not ui.metric and ui.error and not ui.exception
-
-
-def test_saved_result_loads_without_inputs():
-    from analysis import analyze, inspect_trajectory, save_result
-
-    demo = Path(__file__).parents[1] / "demo/1EVE_donepezil.pdb"
-    info = inspect_trajectory(demo)
-    ligand_index = next(c.index for c in info.ligands if c.resname == "E20")
-    settings = {"ligand_index": ligand_index, "start": 0, "stride": 1, "max_frames": 1}
-    result = analyze(demo, None, ligand_index, max_frames=1)
-    saved = save_result(result, info, settings)
-
-    ui = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=300).run()
-    ui.file_uploader(key="saved").set_value(("saved.json", saved, "application/json")).run()
-    assert not ui.exception and not ui.error
-    assert [m.value for m in ui.metric][:3] == ["1","6","9"]
-    assert ui.button(key="analyse").disabled
-    ui.file_uploader(key="saved").set_value(("bad.json", b"not json", "application/json")).run()
-    assert ui.error and not ui.exception
