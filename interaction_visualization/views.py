@@ -1,5 +1,6 @@
 """Interactive views. All structural data stays inside the Streamlit session."""
 from base64 import b64encode
+from html import escape
 import io
 
 import numpy as np
@@ -9,6 +10,10 @@ import streamlit as st
 from scipy.spatial import cKDTree
 
 from diagram import TYPE_COLORS
+
+ELEMENT_COLORS = {"C": "#8a99a6", "N": "#3b5bdb", "O": "#e03131", "S": "#e6b800", "P": "#f76707",
+                  "F": "#37b24d", "CL": "#2f9e44", "BR": "#a61e4d", "I": "#7048e8", "H": "#ced4da"}
+DEFAULT_ELEMENT = "#868e96"
 
 
 def viewport(svg):
@@ -63,10 +68,22 @@ def timeline(result):
     st.download_button("Frame counts CSV", counts.rename_axis("Frame").to_csv(), "timeline.csv", "text/csv")
 
 
-def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=True):
+def element_legend(result):
+    """Colored element dots for ligand atoms, used when the ligand is colored by atom."""
+    elements = []
+    for line in result.ligand_pdb.splitlines():
+        if line.startswith(("ATOM", "HETATM")):
+            element = (line[76:78].strip() or line[12:16].strip().lstrip("0123456789")[:1]).upper()
+            if element and element not in elements:
+                elements.append(element)
+    return " &nbsp; ".join(f'<span style="color:{ELEMENT_COLORS.get(e, DEFAULT_ELEMENT)}">●</span> {escape(e)}'
+                           for e in elements)
+
+
+def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=True,
+                  protein_style="Ball and stick", ligand_colors="Single color", background="White"):
     import MDAnalysis as mda
-    from analysis import _res_label
-    from html import escape
+    from analysis import _element, _res_label
     u = mda.Universe(io.StringIO(result.snapshot), format="PDB")
     # Snapshot writer places protein first, then the ligand, then nearby waters.
     start = len(u.select_atoms("protein"))
@@ -142,6 +159,8 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
             for a, target in zip(lane,staggered):
                 a["ay"] = float(target-projected_y(a))
     focus = np.isin(pocket.resindices, active)
+    dark = background == "Black"
+    sticks, lines_only = protein_style == "Sticks", protein_style == "Lines"
     for group, name, color, size in [(pocket[~focus], "Pocket", "#a6b6c6", 3),
                                     (pocket[focus], "Contacts", "#007c74", 5),
                                     (lig, "Ligand", "#de721d", 7)]:
@@ -150,37 +169,84 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
         xyz = group.positions
         pairs = cKDTree(xyz).query_pairs(1.92, output_type="ndarray")
         pairs = pairs[group.resindices[pairs[:,0]] == group.resindices[pairs[:,1]]]
+        if name == "Ligand":
+            if ligand_colors == "By atom (element)":
+                # Color each bond by its hetero atom, or by carbon for a C-C bond.
+                segments = {}
+                for i, j in pairs:
+                    a, b = _element(group[i]), _element(group[j])
+                    segments.setdefault(a if a != b and a != "C" else b if b != "C" else "C", []).append((i, j))
+                for element, bonds in segments.items():
+                    paths = np.full((len(bonds), 3, 3), np.nan)
+                    paths[:, :2] = xyz[np.asarray(bonds)]
+                    x, y, z = paths.reshape(-1, 3).T
+                    fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", legendgroup=name,
+                                  line=dict(color=ELEMENT_COLORS.get(element, DEFAULT_ELEMENT), width=7),
+                                  showlegend=False, hoverinfo="skip"))
+                colors = [ELEMENT_COLORS.get(_element(a), DEFAULT_ELEMENT) for a in group]
+            else:
+                paths = np.full((len(pairs), 3, 3), np.nan)
+                paths[:, :2] = xyz[pairs]
+                x, y, z = paths.reshape(-1, 3).T
+                fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", legendgroup=name,
+                              line=dict(color=color, width=7), showlegend=False, hoverinfo="skip"))
+                colors = color
+            labels = [f"{a.resname} {a.resid} {a.chainID} · {a.name} ({_element(a)})" for a in group]
+            x, y, z = xyz.T
+            fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="markers", name=name, legendgroup=name,
+                          marker=dict(size=7, color=colors, line=dict(width=1, color="#000000" if dark else "white")),
+                          text=labels, hovertemplate="%{text}<extra></extra>"))
+            continue
+        width = size * 2.2 if sticks else max(2, size * 0.6) if lines_only else size
         paths = np.full((len(pairs), 3, 3), np.nan)
         paths[:, :2] = xyz[pairs]
         x, y, z = paths.reshape(-1, 3).T
-        fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="lines",legendgroup=name,
-                      opacity=.3 if name=="Pocket" else 1,
-                      line=dict(color=color,width=size),showlegend=False,hoverinfo="skip"))
+        fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", legendgroup=name,
+                      opacity=(.5 if lines_only else .3) if name == "Pocket" else 1,
+                      line=dict(color=color, width=width), showlegend=sticks or lines_only, hoverinfo="skip"))
+        if sticks or lines_only:
+            continue
         labels = [f"{a.resname} {a.resid} {a.chainID} · {a.name}" for a in group]
         x, y, z = xyz.T
         fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="markers",name=name,legendgroup=name,
                       opacity=.22 if name=="Pocket" else 1,
                       marker=dict(size=size,color=color),text=labels,hovertemplate="%{text}<extra></extra>"))
+    bg = "#000000" if dark else "#ffffff"
     axis = dict(visible=False)
     fig.update_layout(scene=dict(aspectmode="data", xaxis=axis,yaxis=axis,zaxis=axis,
-                      annotations=annotations, camera=dict(projection=dict(type="orthographic"))),
+                      annotations=annotations, camera=dict(projection=dict(type="orthographic")), bgcolor=bg),
+                      paper_bgcolor=bg, plot_bgcolor=bg, font=dict(color="#e6edf2" if dark else "#14212b"),
                       legend=dict(orientation="h",itemclick=False,itemdoubleclick=False), height=730, margin=dict(l=0,r=0,t=0,b=0))
     return fig
 
 
 def structure(result):
     a,b = st.columns([2,1])
-    mode = a.selectbox("Residue labels",["Contacting residues","Whole pocket","Hidden"])
-    size = b.slider("Residue label size",10,20,13)
+    mode = a.selectbox("Residue labels",["Contacting residues","Whole pocket","Hidden"], key="pocket_labels")
+    size = b.slider("Residue label size",10,20,13, key="pocket_label_size")
+    c,d,e = st.columns(3)
+    protein_style = c.selectbox("Protein style", ["Ball and stick","Sticks","Lines"], key="protein_style")
+    ligand_colors = d.selectbox("Ligand colors", ["Single color","By atom (element)"], key="ligand_colors")
+    background = e.selectbox("Background", ["White","Black"], key="pocket_background")
     details = st.toggle("Ligand atom names and distances", value=True)
-    from pocket_export import contact_rows, print_svg, png_bytes
+    from pocket_export import contact_rows, print_svg, png_bytes, pymol_script
     links = contact_rows(result)
     st.caption(f"Frame {result.frame_ids[0]} · {len(links)} matching interactions · Drag to rotate. Dashed lines are PLIP contacts.")
+    if ligand_colors == "By atom (element)":
+        st.html(element_legend(result))
     if not links:
         st.info("No matching contacts in the first selected frame. Adjust the filters or choose a new start frame.")
-    fig = pocket_figure(result,mode,size,details)
+    fig = pocket_figure(result,mode,size,details,protein_style,ligand_colors,background)
     st.plotly_chart(fig, width="stretch",key="pocket_plot",
                     config={"toImageButtonOptions":{"format":"png","width":1500,"height":1200,"scale":3,"filename":"binding-pocket"}})
+    pdb_base = f"pocket-frame-{result.frame_ids[0]}"
+    x, y = st.columns(2)
+    x.download_button("Pocket PDB for PyMOL", result.snapshot, pdb_base + ".pdb", "chemical/x-pdb",
+                      width="stretch", key="pymol_pdb")
+    y.download_button("PyMOL script (.pml)", pymol_script(result, protein_style, ligand_colors, background),
+                      pdb_base + ".pml", "text/plain", width="stretch", key="pymol_pml")
+    st.caption("PyMOL: put the PDB and PML files in one folder, then run the PML with File → Run Script. "
+               "It loads the frame with the chosen protein style, ligand colors and contact lines.")
     if links:
         groups = dict.fromkeys((site,row.ligand_atom) for row,_,site in links if "," in row.ligand_atom)
         if groups:
@@ -195,7 +261,7 @@ def structure(result):
             page = st.selectbox("Print panel (up to 14 contacts each)",range(1,pages+1))
             links = links[(page-1)*14:page*14]
             base += f"-panel-{page}"
-        svg = print_svg(result,fig,links)
+        svg = print_svg(result, pocket_figure(result, mode, size, details), links)
         st.image(svg,width="stretch")
         a,b,c=st.columns(3)
         b.download_button("Vector SVG",svg.encode(),base+".svg","image/svg+xml",width="stretch",on_click="ignore")
