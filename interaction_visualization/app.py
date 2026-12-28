@@ -83,7 +83,7 @@ if __name__ == "__main__":
     try:
         key = "demo" if demo else (fingerprint(topology), fingerprint(trajectory))
         if key != state.get("source"):
-            for name in ("result", "settings", "info", "types", "residues", "minimum", "distance", "ligand","start","end","stride","limit"):
+            for name in ("result", "settings", "info", "types", "residues", "occupancy", "distance", "ligand","start","end","stride","limit"):
                 state.pop(name, None)
             state.source = key
         if "info" not in state:
@@ -132,7 +132,7 @@ if __name__ == "__main__":
             with source() as paths:
                 state.result = demo_analysis(params, "contact-paths-v1") if demo else run(paths, params, update)
             state.settings = params
-            for k in ("types","residues","minimum","distance"):
+            for k in ("types","residues","occupancy","distance"):
                 state.pop(k,None)
         except Exception as exc:
             st.error(f"Analysis failed. {exc}")
@@ -152,10 +152,11 @@ if __name__ == "__main__":
             a,b = st.columns(2)
             types = a.multiselect("Interaction type", sorted(df.type.unique()),key="types")
             residues = b.multiselect("Residue", sorted(df.residue.unique()),key="residues")
-            minimum = a.slider("Minimum pair occupancy (%)",0,100,0,key="minimum")
+            occupancies = a.multiselect("Pair occupancy (%)",options=list(range(10,101,10)),key="occupancy",
+                placeholder="All occupancies")
             maximum = b.number_input("Maximum distance (Å)",0.0,value=float(df.distance_A.max()),step=.1,format="%.3f",key="distance")
-            st.caption("Occupancy counts distinct frames after applying the type, residue and distance filters.")
-            df = filter_contacts(df,raw.frames,types,residues,maximum,minimum)
+            st.caption("Occupancy counts distinct frames after applying the type, residue and distance filters. Each value is rounded to the nearest 10%.")
+            df = filter_contacts(df,raw.frames,types,residues,maximum,occupancies)
     result = replace(raw,interactions=df)
     for col,(title,value) in zip(st.columns(4),[
             ("Frames",raw.frames),("Contacting residues",df.residue.nunique()),

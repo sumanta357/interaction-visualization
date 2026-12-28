@@ -42,7 +42,7 @@ Use those two proxy flags only on a trusted local preview. Do not expose that se
 2. Upload a topology (`.tpr`, `.gro`, `.pdb`, `.psf`, `.pqr`) and optionally a trajectory (`.xtc`, `.trr`, `.dcd`, `.pdb`, `.gro`).
 3. Pick the ligand residue. Candidates are all non-protein, non-water residues, sorted by heavy-atom count.
 4. Pick a frame stride and a maximum number of frames.
-5. Click **Analyse**. Filter by type, residue, pair occupancy or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
+5. Click **Analyse**. Filter by type, residue, pair occupancy (pick one or more values from 10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
 
 On the one-frame demo every contact is 100%, so the heat is uniform. Upload a trajectory to see the heat change between atoms and residues.
 
