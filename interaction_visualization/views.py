@@ -46,10 +46,10 @@ def viewport(svg):
 
 def heatmap(rows, frames):
     matrix = rows.groupby(["ligand_atom", "residue"]).frame.nunique().unstack(fill_value=0)
-    fig = px.imshow(matrix * 100 / frames, range_color=(0, 100), aspect="auto",
+    fig = px.imshow((matrix * 100 / frames).round(1), range_color=(0, 100), aspect="auto",
                     labels=dict(x="Residue", y="Ligand atom or group", color="Frames (%)"),
                     color_continuous_scale=["#f4f8f8", "#79c9bf", "#00645f"])
-    fig.update_traces(hovertemplate="%{y} · %{x}<br>%{z:.2f}%<extra></extra>")
+    fig.update_traces(hovertemplate="%{y} · %{x}<br>%{z:.1f}%<extra></extra>")
     st.plotly_chart(fig, width="stretch")
 
 
@@ -188,7 +188,7 @@ def structure(result):
         if any(row.type == "Water bridge" for row,_,_ in links):
             st.caption("Water bridges show the ligand–water distance.")
         st.subheader("Publication figure")
-        st.caption("The print layout uses a fixed orthographic projection of the filtered contacts. For your rotated view, use the camera icon above (4500 × 3600 PNG).")
+        st.caption("The print layout uses a fixed orthographic projection of the contacts that match the current filters. For your rotated view, use the camera icon above (4500 × 3600 PNG).")
         base = f"pocket-frame-{result.frame_ids[0]}"
         if len(links)>14:
             pages = (len(links)+13)//14
@@ -198,8 +198,14 @@ def structure(result):
         svg = print_svg(result,fig,links)
         st.image(svg,width="stretch")
         a,b,c=st.columns(3)
-        import cairosvg
-        a.download_button("High-resolution PNG",png_bytes(svg),base+".png","image/png",width="stretch",on_click="ignore")
         b.download_button("Vector SVG",svg.encode(),base+".svg","image/svg+xml",width="stretch",on_click="ignore")
-        c.download_button("Print PDF",cairosvg.svg2pdf(bytestring=svg.encode()),base+".pdf","application/pdf",width="stretch",on_click="ignore")
+        try:
+            from pocket_export import png_bytes
+            import cairosvg
+            png, pdf = png_bytes(svg), cairosvg.svg2pdf(bytestring=svg.encode())
+        except Exception:
+            st.warning("PNG and PDF export need the Cairo library. Use the SVG download.")
+        else:
+            a.download_button("Publication PNG · 4800 px · 600 dpi",png,base+".png","image/png",width="stretch",on_click="ignore")
+            c.download_button("Print PDF",pdf,base+".pdf","application/pdf",width="stretch",on_click="ignore")
     st.caption("Solid sticks indicate proximity within 1.92 Å in one residue. They do not assign bond orders.")
