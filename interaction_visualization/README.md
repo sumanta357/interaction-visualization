@@ -43,7 +43,7 @@ Use those two proxy flags only on a trusted local preview. Do not expose that se
 3. Pick the ligand residue. Candidates are all non-protein, non-water residues, sorted by heavy-atom count.
 4. Pick a frame stride (in frames, or in ps when the trajectory has a time step) and a maximum number of frames.
 5. Click **Analyse**. Filter by type, residue, minimum pair occupancy (10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
-6. Use **Save result (JSON)** to download a finished run. Upload it under **Load saved result** to see the same tables, diagram and 3D view without analysing again.
+6. Use **Save result (JSON)** to download a finished run.
 
 Occupancy is shown to one decimal place in the diagram, heatmap and tables. The minimum occupancy filter compares this same value, so a contact shown as 50% passes "≥ 50%". The **Contact summary** table also gives the longest run of consecutive analysed frames, the number of separate runs, and the first and last frame with each contact.
 
