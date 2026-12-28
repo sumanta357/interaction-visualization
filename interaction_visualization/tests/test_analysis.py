@@ -264,6 +264,36 @@ def test_multi_frame_demo_occupancy_and_diagram(tmp_path):
     # No contact link is present in every frame, so no contact link shows 100%.
     assert "100.0% ·" not in svg
     assert "50.0% · 6 of 12 frames" in svg and "25.0% · 3 of 12 frames" in svg
+    from trajectory import sample_window, raster, occupancy, time_graph, clock
+    assert clock(result)[1] == "Frame"
+    early = sample_window(result,0,2)
+    later = sample_window(result,3,5)
+    assert early.frames == 3 and len(early.interactions) == 27
+    assert "Frames 0–2" in interaction_diagram(early)
+    assert "100.0% · 3 of 3 frames" in interaction_diagram(early)
+    assert not early.interactions.residue.equals(later.interactions.residue.reset_index(drop=True))
+    assert occupancy(early)[1].loc["C12","PHE 331 (A)"] == 100
+    assert raster(result)[1].sum().sum() == 123
+    assert time_graph(early)[1]["Interactions"].tolist() == [9,9,9]
+
+
+def test_time_graph_missing_contacts_and_stride(demo_result):
+    from dataclasses import replace
+    from trajectory import sample_window, clock, raster, occupancy, time_graph
+    _, raw = demo_result
+    rows = raw.interactions.iloc[[0,0]].copy()
+    timed = replace(raw,frame_ids=[0,5,10],frame_times=(1000,1020,1050),frames=3,interactions=rows)
+    axis,unit = clock(timed)
+    assert unit=="Time (ns)" and np.allclose(axis,[1,1.02,1.05])
+    assert occupancy(timed)[1].iloc[0,0]==33.3
+    assert raster(timed,True)[1].iloc[:,1].tolist()==[2,0,0]
+    graph,table = time_graph(timed)
+    assert table["Interactions"].tolist()==[2,0,0]
+    assert pd.isna(table.loc[5,"Minimum distance (Å)"])
+    assert list(graph.data[0].x)==list(axis)
+    empty = sample_window(timed,5,10)
+    assert time_graph(empty)[1]["Interactions"].tolist()==[0,0]
+    assert clock(replace(timed,frame_times=(0,0,0)))[1]=="Frame"
 
 
 def test_multi_frame_diagram_and_parallel(tmp_path):

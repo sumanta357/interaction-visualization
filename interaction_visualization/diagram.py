@@ -143,7 +143,8 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True
     def rule(y):
         parts.append(f'<path d="M24 {y} H1076" stroke="#cad7dc"/>')
     text(24,36,result.ligand_label + "   /   Interaction map",23,INK,700)
-    text(24,62,f"{frame_count} analysed frame" + ("s" if frame_count!=1 else "") + "   ·   Minimum distance in Å   ·   Occupancy by frame",14,MUTED)
+    from trajectory import scope
+    text(24,62,f"{scope(result)}   ·   {frame_count} analysed frame" + ("s" if frame_count!=1 else "") + "   ·   Minimum distance in Å   ·   Occupancy by frame",14,MUTED)
     rule(78)
     paths, markers, routes = [], [], []
     for side, subset in enumerate([links[:mid],links[mid:]]):

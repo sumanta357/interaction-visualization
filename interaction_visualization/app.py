@@ -11,7 +11,7 @@ if __name__ == "__main__":
                           save_result)
     from diagram import TYPE_COLORS, interaction_diagram
     from session import demo_trajectory, filter_contacts, fingerprint, inputs, run
-    import views
+    import views, trajectory as graphs
 
     DEMO = Path(__file__).resolve().parent / "demo" / "1EVE_donepezil.pdb"
     DEMO_TRAJ = Path(gettempdir()) / "1EVE_donepezil_12frames.pdb"
@@ -79,7 +79,7 @@ if __name__ == "__main__":
     st.title("Ligand interaction map")
     demo = topology is None and trajectory is None
     if demo:
-        st.caption("1EVE demo  /  Acetylcholinesterase + donepezil  ·  12 frames in three ligand poses, so occupancy varies.")
+        st.caption("1EVE demo  /  Acetylcholinesterase + donepezil  ·  12 illustrative frames in three poses · No physical time scale.")
     elif not topology:
         st.warning("Add the topology that matches this trajectory.")
         st.stop()
@@ -134,7 +134,7 @@ if __name__ == "__main__":
         clicked = st.button(f"Analyse {limit} frame" + ("s" if limit != 1 else ""),type="primary",width="stretch",key="analyse")
         st.caption("For the full interface theme, open Settings → Theme in the app menu.")
     params = dict(ligand_index=ligand.index, start=start, stride=stride, max_frames=limit)
-    stale = "result" in state and not hasattr(state.result, "contact_paths")
+    stale = "result" in state and not getattr(state.result, "frame_times", ())
     if stale or state.get("settings") != params:
         state.pop("result",None)
     @st.cache_data(show_spinner="Loading the 1EVE demo…", max_entries=1)
@@ -150,9 +150,9 @@ if __name__ == "__main__":
             bar.progress(done / limit, text=f"Analysing frame {min(done+1, limit)} of {limit} · {seconds:.1f} s elapsed")
         try:
             with source() as paths:
-                state.result = demo_analysis(params, "demo-frames-v2") if demo else run(paths, params, update)
+                state.result = demo_analysis(params, "demo-frames-v3") if demo else run(paths, params, update)
             state.settings = params
-            for k in ("types","residues","occupancy","distance"):
+            for k in ("types","residues","occupancy","distance","single_frame","frame_window","one_frame","pocket_slice"):
                 state.pop(k,None)
         except Exception as exc:
             st.error(f"Analysis failed. {exc}")
@@ -166,6 +166,7 @@ if __name__ == "__main__":
         st.stop()
 
     raw = state.result
+    window = graphs.selector(raw)
     df = raw.interactions
     if not df.empty:
         with st.expander("Filter contacts"):
@@ -176,25 +177,43 @@ if __name__ == "__main__":
                 format_func=lambda v: "All" if v is None else f"≥ {v}%")
             maximum = b.number_input("Maximum distance (Å)",0.0,value=float(df.distance_A.max()),step=.1,format="%.3f",key="distance")
             st.caption("Occupancy counts distinct frames with that contact after the type, residue and distance filters. Shows contacts at or above the minimum.")
-            df = filter_contacts(df,raw.frames,types,residues,maximum,minimum)
-    result = replace(raw,interactions=df)
+            df = filter_contacts(window.interactions,window.frames,types,residues,maximum,minimum)
+    result = replace(window,interactions=df)
     for col,(title,value) in zip(st.columns(4),[
-            ("Frames",raw.frames),("Contacting residues",df.residue.nunique()),
+            ("Frames",window.frames),("Contacting residues",df.residue.nunique()),
             ("Interactions",len(df)),("Shortest distance",f"{df.distance_A.min():.2f} Å" if len(df) else "—")]):
         col.metric(title,value)
     mode = st.segmented_control("View",["Diagram","Heatmap","3D pocket","Timeline"],default="Diagram",label_visibility="collapsed") or "Diagram"
     if mode == "3D pocket":
-        views.structure(result)
+        if window.frame_ids[0] != raw.frame_ids[0]:
+            # The full analysis only retains one structure. Never overlay later
+            # interaction coordinates on an earlier snapshot.
+            anchor = window.frame_ids[0]
+            if state.get("pocket_slice", (None,))[0] != anchor:
+                with st.spinner(f"Loading structure for frame {anchor}…"), source() as paths:
+                    try:
+                        snap = run(paths,dict(params,start=anchor,max_frames=1),lambda *_:None)
+                    except Exception as exc:
+                        st.error(f"Could not load the selected structure. {exc}")
+                        st.stop()
+                state.pocket_slice = (anchor,snap)
+            snap = state.pocket_slice[1]
+            first = df[df.frame==anchor]
+            cols = ["type","residue","residue_atom","ligand_atom","distance_A"]
+            keep = pd.MultiIndex.from_frame(snap.interactions[cols]).isin(pd.MultiIndex.from_frame(first[cols]))
+            views.structure(replace(snap,interactions=snap.interactions[keep]))
+        else:
+            views.structure(result)
+    elif mode == "Timeline":
+        graphs.plot(result,mode)
     elif df.empty:
         st.info("No matching interactions. Clear the filters or choose different frames.")
-    elif mode == "Timeline":
-        views.timeline(result)
     elif mode == "Heatmap":
-        views.heatmap(df, raw.frames)
+        graphs.plot(result,mode)
     else:
         with st.container(border=True):
             a,b = st.columns([3,1])
-            a.subheader(f"{raw.ligand_label} · {ligand.chain}")
+            a.subheader(f"{raw.ligand_label} · {ligand.chain} · {graphs.scope(result)}")
             a.caption("Each line connects a residue atom or group to a ligand site. G labels mark group centres. Drag to pan.")
             scale = b.slider("Label size (%)",80,125,100,5)
             labels = st.toggle("Show atom labels and site occupancy", value=True)
@@ -223,8 +242,8 @@ if __name__ == "__main__":
     st.subheader("Interaction data")
     table = st.radio("Table",["Contact summary","Interactions","Nearby residues"],horizontal=True,label_visibility="collapsed")
     if table=="Nearby residues":
-        st.caption(f"All residues within {CUTOFF_A:g} Å across the original analysis, before filtering.")
-        rows = _residue_table(raw)
+        st.caption(f"All residues within {CUTOFF_A:g} Å in the selected window, before filtering.")
+        rows = _residue_table(window)
     elif table=="Contact summary":
         rows = _summary(result)
     else:
@@ -235,6 +254,6 @@ if __name__ == "__main__":
     st.dataframe(rows,hide_index=True,width="stretch")
     d1, d2 = st.columns(2)
     d1.download_button("Download table CSV",rows.to_csv(index=False),table.lower().replace(" ","_")+".csv","text/csv")
-    d2.download_button("Save result (JSON)",save_result(raw, info, params),"contact_result.json","application/json")
+    d2.download_button("Save full analysis (JSON)",save_result(raw, info, params),"contact_result.json","application/json")
     st.caption(f"PLIP 3.0.2 · {CUTOFF_A:g} Å binding-site cutoff · Water bridges report ligand–water distance.")
 

@@ -25,6 +25,13 @@ def test_demo_dashboard():
     ui = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=300).run()
     assert not ui.exception and not ui.error and not ui.warning
     assert [m.value for m in ui.metric][:3] == ["12","13","123"]
+    ui.select_slider(key="frame_window").set_value((0,2)).run()
+    assert [m.value for m in ui.metric][:3] == ["3","6","27"]
+    ui.toggle(key="one_frame").set_value(True).run()
+    ui.select_slider(key="single_frame").set_value(4).run()
+    assert ui.metric[0].value=="1" and not ui.exception
+    ui.toggle(key="one_frame").set_value(False).run()
+    ui.select_slider(key="frame_window").set_value((0,11)).run()
     for fmt in ("PNG","PDF"):
         ui.radio[0].set_value(fmt).run()
         assert not ui.exception and not ui.error

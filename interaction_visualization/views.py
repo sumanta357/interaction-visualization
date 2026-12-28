@@ -49,25 +49,6 @@ def viewport(svg):
     st.iframe(html.replace("PAYLOAD", payload), height=585)
 
 
-def heatmap(rows, frames):
-    matrix = rows.groupby(["ligand_atom", "residue"]).frame.nunique().unstack(fill_value=0)
-    fig = px.imshow((matrix * 100 / frames).round(1), range_color=(0, 100), aspect="auto",
-                    labels=dict(x="Residue", y="Ligand atom or group", color="Frames (%)"),
-                    color_continuous_scale=["#f4f8f8", "#79c9bf", "#00645f"])
-    fig.update_traces(hovertemplate="%{y} · %{x}<br>%{z:.1f}%<extra></extra>")
-    st.plotly_chart(fig, width="stretch")
-
-
-def timeline(result):
-    rows = result.interactions
-    counts = rows.groupby(["frame", "type"]).size().unstack(fill_value=0)
-    counts = counts.reindex(result.frame_ids, fill_value=0)
-    fig = px.bar(counts, x=counts.index, y=list(counts), color_discrete_map=TYPE_COLORS,
-                 labels={"x": "Frame", "value": "Interactions", "type": "Type"})
-    st.plotly_chart(fig, width="stretch")
-    st.download_button("Frame counts CSV", counts.rename_axis("Frame").to_csv(), "timeline.csv", "text/csv")
-
-
 def element_legend(result):
     """Colored element dots for ligand atoms, used when the ligand is colored by atom."""
     elements = []

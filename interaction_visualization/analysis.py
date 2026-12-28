@@ -63,6 +63,7 @@ class AnalysisResult:
     snapshot: str
     frame_ids: list[int]
     contact_paths: dict
+    frame_times: tuple = ()
 
 
 def inspect_trajectory(topology: str | Path, trajectory: str | Path | None = None) -> TrajectoryInfo:
@@ -144,11 +145,12 @@ def analyze(
 
     interaction_rows: list[dict] = []
     residue_rows: list[dict] = []
-    frame_ids = []
+    frame_ids, frame_times = [], []
     contact_paths = {}
     ligand_pdb = snapshot = ""
     for index, frame_no in enumerate(frames):
-        _, rows, residue_rows_i, ligand_pdb_i, snapshot_i = results[frame_no]
+        _, rows, residue_rows_i, ligand_pdb_i, snapshot_i, stamp = results[frame_no]
+        frame_times.append(stamp)
         frame_ids.append(frame_no)
         if index == 0:
             # Saved once for the 2D diagram and the 3D view: only frame 0 is drawn.
@@ -200,6 +202,7 @@ def analyze(
         ligand_pdb=ligand_pdb,
         snapshot=snapshot,
         frame_ids=frame_ids,
+        frame_times=tuple(frame_times),
         contact_paths=contact_paths,
     )
 
@@ -246,7 +249,8 @@ def _analyse_frame(ctx, frame_no):
     u = ctx["u"]
     lig_atoms = ctx["lig_atoms"]
     ts = u.trajectory[frame_no]
-    time_ps = _time_ps(ts)
+    # PDB model numbers are not a physical clock. Avoid the reader's synthetic 1 ps step.
+    time_ps = _time_ps(ts) if u.trajectory.format in ("XTC", "TRR", "DCD") else None
     if _ligand_is_split(lig_atoms, ts.dimensions):
         _repair_ligand_boundary(u, lig_atoms, ts.dimensions)
     with tempfile.TemporaryDirectory(prefix="plip_frame_") as tmp:
@@ -295,7 +299,7 @@ def _analyse_frame(ctx, frame_no):
             }
             for resnr, chain, restype, min_dist in _binding_site_residues(site, ctx["cutoff"])
         ]
-    return frame_no, rows, residue_rows, ligand_pdb, snapshot
+    return frame_no, rows, residue_rows, ligand_pdb, snapshot, time_ps
 
 
 def _init_frame_worker(topology, trajectory, ligand_index, cutoff):
@@ -389,7 +393,7 @@ def _time_ps(ts) -> float | None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             value = float(ts.time)
-        return round(value, 3) if math.isfinite(value) else None
+        return value if math.isfinite(value) else None
     except Exception:
         return None
 
@@ -643,6 +647,7 @@ def save_result(result: AnalysisResult, info: TrajectoryInfo, settings: dict) ->
             "ligand_pdb": result.ligand_pdb,
             "snapshot": result.snapshot,
             "frame_ids": list(result.frame_ids),
+            "frame_times": list(result.frame_times),
             "contact_paths": {str(k): [list(map(float, p)) for p in v] for k, v in result.contact_paths.items()},
         },
     }
@@ -674,6 +679,7 @@ def load_result(data) -> tuple[AnalysisResult, TrajectoryInfo, dict]:
             ligand_pdb=saved["ligand_pdb"],
             snapshot=saved["snapshot"],
             frame_ids=[int(f) for f in saved["frame_ids"]],
+            frame_times=tuple(saved.get("frame_times", [])),
             contact_paths={int(k): tuple(tuple(p) for p in v) for k, v in saved["contact_paths"].items()},
         )
         trajectory = TrajectoryInfo(

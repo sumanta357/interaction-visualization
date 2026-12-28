@@ -1,5 +1,13 @@
 # Interaction Visualization
 
+## Explore a trajectory
+
+Use **Trajectory window** to select an inclusive range of analysed frames or **Inspect one frame** for a single sample. The overview shows all unfiltered PLIP records, with the window in teal. The diagram, statistics, contact lifetimes, plots and table exports use the selected samples. The 3D pocket uses the first frame in the window. Saving JSON retains the complete analysis.
+
+The heatmap shows counts per residue or ligand–residue pair over time. The row percentage counts distinct samples with a contact. **Pair occupancy** shows the same percentage as a ligand-site × residue matrix. Frames with no matching contacts remain in the denominator. Filters apply before the occupancy threshold.
+
+The timeline stacks interaction counts by PLIP type and plots the minimum reported distance below. Missing distances leave gaps. XTC, TRR and DCD use increasing reader timestamps in ps or ns. Other inputs, including the illustrative 12-frame PDB, use original frame numbers. Frame numbers reflect stride and the source trajectory. Percentages are sample-weighted.
+
 The contact map shows one line per distinct combination of residue, protein atom set, ligand site and interaction type. Each side label gives the minimum PLIP distance and the percentage of analysed frames containing that contact. Repeated events within one frame count once.
 
 Ligand percentages include any matching interaction at that site. A group such as an aromatic ring gets one marker at its centre. The figure key lists its members. A group member only receives an individual label when it also has a single-atom contact. Ambiguous atom matches are omitted from the drawing with a warning and remain in the table.
