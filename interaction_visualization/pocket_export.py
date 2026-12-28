@@ -114,3 +114,56 @@ def print_svg(result, fig, links):
         text(30,776+24*j,site+"   /   "+atoms.replace(",",", "),14,"#165162",True)
     svg.append("</svg>")
     return "".join(svg)
+
+
+def pymol_script(result, protein_style="Ball and stick", ligand_colors="Single color", background="White"):
+    """PyMOL script that loads the pocket PDB and draws the first-frame contacts."""
+    base = f"pocket-frame-{result.frame_ids[0]}"
+    chains = {line[21].strip() for line in result.ligand_pdb.splitlines() if line.startswith(("ATOM", "HETATM"))}
+    ligand = f'resn "{result.ligand_resname}" and resi {result.ligand_resid}'
+    if len(chains) == 1:
+        chain = next(iter(chains))
+        if chain.isalnum():
+            ligand += f" and chain {chain}"
+    dark = background == "Black"
+    script = [
+        f"# Contact atlas export: frame {result.frame_ids[0]}, {result.ligand_label}",
+        f"# Put {base}.pdb next to this file, then run it in PyMOL: File > Run Script...",
+        f"load {base}.pdb, pocket",
+        f"bg_color {'black' if dark else 'white'}",
+        "hide everything",
+        "show lines, solvent",
+    ]
+    if protein_style == "Lines":
+        script.append("show lines, polymer.protein")
+    elif protein_style == "Sticks":
+        script.append("show sticks, polymer.protein")
+    else:
+        script += ["show sticks, polymer.protein", "show spheres, polymer.protein",
+                   "set sphere_scale, 0.22, polymer.protein"]
+    script += [f"show sticks, ({ligand})", f"show spheres, ({ligand})",
+               f"set sphere_scale, 0.28, ({ligand})",
+               f"color atomic, ({ligand})" if ligand_colors == "By atom (element)" else f"color orange, ({ligand})"]
+    links = contact_rows(result)
+    if links:
+        script += ["", "# PLIP contacts: dashed lines follow the stored contact paths (Å).",
+                   "set dash_width, 3", "set dash_gap, 0.25", "set dash_radius, 0.08",
+                   "set label_size, 16", f"set label_color, {'white' if dark else 'black'}"]
+    for number, (row, path, site) in enumerate(links, 1):
+        label = f"{row.residue} / {row.type} / {row.distance_A:.2f} A"
+        color = COLORS.get(row.type, "#64748b").lstrip("#")
+        for leg, (a, b) in enumerate(zip(range(len(path) - 1), range(1, len(path)))):
+            obj = f"plip_{number:02d}" if len(path) == 2 else f"plip_{number:02d}_{leg + 1}"
+            pa, pb = path[a], path[b]
+            script += [
+                f"pseudoatom {obj}_a, pos=[{pa[0]:.3f}, {pa[1]:.3f}, {pa[2]:.3f}]",
+                f"pseudoatom {obj}_b, pos=[{pb[0]:.3f}, {pb[1]:.3f}, {pb[2]:.3f}]",
+                f"distance {obj}, {obj}_a, {obj}_b",
+                f"hide everything, {obj}_a or {obj}_b",
+                f"color 0x{color}, {obj}",
+                f'label {obj}, "{label}"',
+            ]
+    if links:
+        script.append("show labels, plip_*")
+    script.append("zoom pocket, 4")
+    return "\n".join(script) + "\n"

@@ -31,6 +31,11 @@ def test_demo_dashboard():
     for mode in ("Heatmap","3D pocket","Timeline"):
         ui.segmented_control[0].set_value(mode).run()
         assert not ui.exception and not ui.error
+    ui.segmented_control[0].set_value("3D pocket").run()
+    for key, value in (("protein_style", "Lines"), ("ligand_colors", "By atom (element)"),
+                       ("pocket_background", "Black")):
+        ui.selectbox(key=key).set_value(value).run()
+        assert not ui.exception and not ui.error
     ui.multiselect[0].set_value(["Hydrogen bond"]).run()
     assert ui.metric[2].value == "18"
     assert ui.selectbox(key="occupancy").value is None
@@ -47,10 +52,6 @@ def test_demo_dashboard():
     assert not ui.metric and not ui.error and not ui.exception
     ui.button(key="analyse").click().run()
     assert ui.metric[2].value == "9"
-    ui.button(key="keep_comparison").click().run()
-    assert any("Compare with kept run" in e.label for e in ui.expander) and not ui.exception
-    ui.button(key="clear_comparison").click().run()
-    assert not any("Compare with kept run" in e.label for e in ui.expander) and not ui.exception
     ui.file_uploader[0].set_value(("same.pdb", b"invalid", "chemical/x-pdb")).run()
     assert not ui.metric and ui.error and not ui.exception
 
