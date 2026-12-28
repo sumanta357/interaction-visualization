@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-import itertools
+import json
 import logging
 import math
+import os
 import re
 import tempfile
 import warnings
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -85,7 +87,9 @@ def inspect_trajectory(topology: str | Path, trajectory: str | Path | None = Non
         )
     # Real drug-like ligands first; ions and one-atom residues last.
     ligands.sort(key=lambda c: (-c.heavy_atoms, c.resname, c.resid, c.index))
-    dt = u.trajectory.dt if len(u.trajectory) > 1 else None
+    # PDB and GRO trajectories carry no real time: MDAnalysis reports a fake 1.0 ps step for them.
+    no_time = str(u.trajectory.filename).lower().endswith((".pdb", ".gro"))
+    dt = u.trajectory.dt if len(u.trajectory) > 1 and not no_time else None
     return TrajectoryInfo(
         ligands=ligands,
         n_frames=len(u.trajectory),
@@ -104,6 +108,7 @@ def analyze(
     cutoff: float = CUTOFF_A,
     start: int = 0,
     progress=None,
+    workers: int | None = None,
 ) -> AnalysisResult:
     """Run PLIP on selected frames and return interaction tables and heatmap matrices.
 
@@ -115,117 +120,47 @@ def analyze(
     if not 0.5 <= cutoff <= 10.0:
         raise ValueError("cutoff must be between 0.5 and 10.0 Angstrom")
 
-    # Imported lazily so inspecting files is fast and the PLIP/OpenBabel stack loads only when needed.
-    from plip.basic import config
-    from plip.structure.preparation import PDBComplex
-    from plip.structure.records import LigandCharge
+    ctx = _prepare(topology, trajectory, ligand_index, cutoff)
+    u = ctx["u"]
+    if not 0 <= start < len(u.trajectory):
+        raise ValueError("Start frame outside trajectory")
+    frames = list(range(start, len(u.trajectory), stride))[:max_frames]
 
-    logging.getLogger("plip").setLevel(logging.ERROR)
-
-    u = _universe(topology, trajectory)
-    if not 0 <= ligand_index < len(u.residues):
-        raise ValueError(f"ligand_index {ligand_index} is outside the residue range")
-    ligand_res = u.residues[ligand_index]
-    resname = str(ligand_res.resname).strip()
-    resid = int(ligand_res.resid)
-    ligand_label = f"{resname} {resid}"
-    lig_atoms = ligand_res.atoms
-    if len(lig_atoms) == 0:
-        raise ValueError("The selected ligand residue has no atoms")
-    ligand_chain = _chain(lig_atoms[0])
-
-    protein = u.select_atoms("protein")
-    if len(protein) == 0:
-        raise ValueError("No protein atoms were found in the topology")
-    lig_indices = " ".join(map(str, lig_atoms.indices))
-    protein_or_lig = protein + lig_atoms
-    # GROMACS topologies already have hydrogens. PLIP must not add a second set to them.
-    has_hydrogens = any(_element(a) in {"H", "D"} for a in protein_or_lig)
-
-    config.BS_DIST = float(cutoff)
-    config.NOHYDRO = bool(has_hydrogens)
-    config.NOFIXFILE = True
-    config.MAXTHREADS = 1
+    results = {}
+    count = _worker_count(len(frames), workers)
+    if count > 1:
+        # PLIP work is independent per frame. Forked workers open their own file handles.
+        with get_context("fork").Pool(count, initializer=_init_frame_worker,
+                                     initargs=(str(topology), None if trajectory is None else str(trajectory), ligand_index, cutoff)) as pool:
+            for item in pool.imap_unordered(_frame_worker, frames):
+                results[item[0]] = item
+                if progress:
+                    progress(len(results))
+    else:
+        for frame_no in frames:
+            results[frame_no] = _analyse_frame(ctx, frame_no)
+            if progress:
+                progress(len(results))
 
     interaction_rows: list[dict] = []
     residue_rows: list[dict] = []
-    ligand_pdb = ""
-    if not 0 <= start < len(u.trajectory):
-        raise ValueError("Start frame outside trajectory")
-    adu = u.trajectory[start::stride]
     frame_ids = []
-    frames_seen = 0
-
-    with tempfile.TemporaryDirectory(prefix="plip_frames_") as tmp:
-        frame_pdb = Path(tmp) / "frame.pdb"
-        for ts in itertools.islice(adu, max_frames):
-            frame_no = int(ts.frame)
-            frame_ids.append(frame_no)
-            time_ps = _time_ps(ts)
-            if _ligand_is_split(lig_atoms, ts.dimensions):
-                raise ValueError(
-                    f"Ligand {ligand_label} is split across periodic boundaries in frame {frame_no}. "
-                    "Make it whole and centre it before analysis, for example: "
-                    "gmx trjconv -s topol.tpr -f traj.xtc -o centered.xtc -pbc mol -center"
-                )
-            if frames_seen == 0:
-                # Saved once for the 2D diagram: OpenBabel needs the 3D geometry for bond orders.
-                ligand_pdb_file = Path(tmp) / "ligand.pdb"
-                with PDBWriter(str(ligand_pdb_file), multiframe=False, bonds=None) as writer:
-                    writer.write(lig_atoms)
-                ligand_pdb = ligand_pdb_file.read_text()
-            lig_xyz = lig_atoms.positions
-            extent = float(np.linalg.norm(lig_xyz - lig_xyz.mean(axis=0), axis=1).max())
-            water_cutoff = cutoff + extent + WATER_BUFFER_A
-            waters = u.select_atoms(
-                f"water and around {water_cutoff:.1f} (index {lig_indices})"
-            )
-            movable = [protein, lig_atoms]
-            if len(waters):
-                movable.append(waters)
-            selection = u.atoms[np.concatenate([group.indices for group in movable])]
-            with PDBWriter(str(frame_pdb), multiframe=False, bonds=None) as writer:
-                writer.write(selection)
-            if not frames_seen:
-                snapshot = frame_pdb.read_text()
-
-            complex_ = PDBComplex()
-            complex_.load_pdb(str(frame_pdb))
-            complex_.analyze()
-            site = _find_site(complex_.interaction_sets, resname, resid, ligand_chain)
-            if site is None:
-                sites = ", ".join(complex_.interaction_sets) or "none"
-                raise ValueError(
-                    f"PLIP did not analyse ligand {ligand_label}. "
-                    f"Make sure it is whole and not split by periodic boundaries. PLIP sites: {sites}."
-                )
-
-            frame_interactions = _extract_interactions(site, ligand_label, frame_no, time_ps, LigandCharge)
-            if not frames_seen:
-                # DataFrame filtering preserves these original row indices.
-                contact_paths = {i: row["path"] for i, row in enumerate(frame_interactions)}
-            interaction_rows.extend(frame_interactions)
-            contacted = {(r["residue_resnr"], r["residue_chain"]) for r in frame_interactions}
-
-            for resnr, chain, restype, min_dist in _binding_site_residues(site, cutoff):
-                residue_rows.append(
-                    {
-                        "frame": frame_no,
-                        "time_ps": time_ps,
-                        "label": _res_label(restype, resnr, chain),
-                        "restype": restype,
-                        "resnr": resnr,
-                        "chain": chain,
-                        "min_distance_A": round(float(min_dist), 2),
-                        "contact": (resnr, chain) in contacted,
-                    }
-                )
-            frames_seen += 1
-            if progress:
-                progress(frames_seen)
-
+    contact_paths = {}
+    ligand_pdb = snapshot = ""
+    for index, frame_no in enumerate(frames):
+        _, rows, residue_rows_i, ligand_pdb_i, snapshot_i = results[frame_no]
+        frame_ids.append(frame_no)
+        if index == 0:
+            # Saved once for the 2D diagram and the 3D view: only frame 0 is drawn.
+            contact_paths = {i: row["path"] for i, row in enumerate(rows)}
+            ligand_pdb = ligand_pdb_i
+            snapshot = snapshot_i
+        interaction_rows.extend(rows)
+        residue_rows.extend(residue_rows_i)
+    frames_seen = len(frame_ids)
     if frames_seen == 0:
         raise ValueError("No frames were analysed")
+    ligand_label, resname, resid = ctx["ligand_label"], ctx["resname"], ctx["resid"]
 
     interactions = pd.DataFrame(
         interaction_rows,
@@ -267,6 +202,119 @@ def analyze(
         frame_ids=frame_ids,
         contact_paths=contact_paths,
     )
+
+
+_FRAME_CONTEXT = None
+
+
+def _prepare(topology, trajectory, ligand_index, cutoff):
+    """Open the input and set up PLIP for one ligand. Returns the context shared by frame workers."""
+    # Imported lazily so inspecting files is fast and the PLIP/OpenBabel stack loads only when needed.
+    from plip.basic import config
+    from plip.structure.preparation import PDBComplex
+    from plip.structure.records import LigandCharge
+
+    logging.getLogger("plip").setLevel(logging.ERROR)
+    u = _universe(topology, trajectory)
+    if not 0 <= ligand_index < len(u.residues):
+        raise ValueError(f"ligand_index {ligand_index} is outside the residue range")
+    ligand_res = u.residues[ligand_index]
+    lig_atoms = ligand_res.atoms
+    if len(lig_atoms) == 0:
+        raise ValueError("The selected ligand residue has no atoms")
+    protein = u.select_atoms("protein")
+    if len(protein) == 0:
+        raise ValueError("No protein atoms were found in the topology")
+    resname = str(ligand_res.resname).strip()
+    resid = int(ligand_res.resid)
+    # GROMACS topologies already have hydrogens. PLIP must not add a second set to them.
+    has_hydrogens = any(_element(a) in {"H", "D"} for a in protein + lig_atoms)
+    config.BS_DIST = float(cutoff)
+    config.NOHYDRO = bool(has_hydrogens)
+    config.NOFIXFILE = True
+    config.MAXTHREADS = 1
+    return {
+        "u": u, "resname": resname, "resid": resid, "ligand_label": f"{resname} {resid}",
+        "ligand_chain": _chain(lig_atoms[0]), "lig_atoms": lig_atoms, "protein": protein,
+        "lig_indices": " ".join(map(str, lig_atoms.indices)), "cutoff": cutoff,
+        "PDBComplex": PDBComplex, "LigandCharge": LigandCharge,
+    }
+
+
+def _analyse_frame(ctx, frame_no):
+    """Run PLIP on one frame. Returns rows, residue rows, ligand PDB and snapshot."""
+    u = ctx["u"]
+    lig_atoms = ctx["lig_atoms"]
+    ts = u.trajectory[frame_no]
+    time_ps = _time_ps(ts)
+    if _ligand_is_split(lig_atoms, ts.dimensions):
+        _repair_ligand_boundary(u, lig_atoms, ts.dimensions)
+    with tempfile.TemporaryDirectory(prefix="plip_frame_") as tmp:
+        tmp = Path(tmp)
+        ligand_pdb_file = tmp / "ligand.pdb"
+        with PDBWriter(str(ligand_pdb_file), multiframe=False, bonds=None) as writer:
+            writer.write(lig_atoms)
+        ligand_pdb = ligand_pdb_file.read_text()
+        lig_xyz = lig_atoms.positions
+        extent = float(np.linalg.norm(lig_xyz - lig_xyz.mean(axis=0), axis=1).max())
+        water_cutoff = ctx["cutoff"] + extent + WATER_BUFFER_A
+        waters = u.select_atoms(
+            f"water and around {water_cutoff:.1f} (index {ctx['lig_indices']})"
+        )
+        movable = [ctx["protein"], lig_atoms]
+        if len(waters):
+            movable.append(waters)
+        selection = u.atoms[np.concatenate([group.indices for group in movable])]
+        frame_pdb = tmp / "frame.pdb"
+        with PDBWriter(str(frame_pdb), multiframe=False, bonds=None) as writer:
+            writer.write(selection)
+        snapshot = frame_pdb.read_text()
+
+        complex_ = ctx["PDBComplex"]()
+        complex_.load_pdb(str(frame_pdb))
+        complex_.analyze()
+        site = _find_site(complex_.interaction_sets, ctx["resname"], ctx["resid"], ctx["ligand_chain"])
+        if site is None:
+            sites = ", ".join(complex_.interaction_sets) or "none"
+            raise ValueError(
+                f"PLIP did not analyse ligand {ctx['ligand_label']}. "
+                f"Make sure it is whole and not split by periodic boundaries. PLIP sites: {sites}."
+            )
+        rows = _extract_interactions(site, ctx["ligand_label"], frame_no, time_ps, ctx["LigandCharge"])
+        contacted = {(r["residue_resnr"], r["residue_chain"]) for r in rows}
+        residue_rows = [
+            {
+                "frame": frame_no,
+                "time_ps": time_ps,
+                "label": _res_label(restype, resnr, chain),
+                "restype": restype,
+                "resnr": resnr,
+                "chain": chain,
+                "min_distance_A": round(float(min_dist), 2),
+                "contact": (resnr, chain) in contacted,
+            }
+            for resnr, chain, restype, min_dist in _binding_site_residues(site, ctx["cutoff"])
+        ]
+    return frame_no, rows, residue_rows, ligand_pdb, snapshot
+
+
+def _init_frame_worker(topology, trajectory, ligand_index, cutoff):
+    global _FRAME_CONTEXT
+    _FRAME_CONTEXT = _prepare(topology, trajectory, ligand_index, cutoff)
+
+
+def _frame_worker(frame_no):
+    return _analyse_frame(_FRAME_CONTEXT, frame_no)
+
+
+def _worker_count(n_frames, workers):
+    if workers == 1 or n_frames < 2 or os.name != "posix":
+        return 1
+    try:
+        get_context("fork")
+    except ValueError:
+        return 1
+    return max(1, min(workers or 4, os.cpu_count() or 1, n_frames))
 
 
 def _universe(topology: str | Path, trajectory: str | Path | None):
@@ -318,6 +366,22 @@ def _ligand_is_split(lig_atoms, box) -> bool:
     except NoDataError:
         return False
     return any(np.linalg.norm(a.position - b.position) > 3.0 for a, b in bonds)
+
+
+def _repair_ligand_boundary(u, lig_atoms, box):
+    """Make a split ligand whole by minimum image and move it inside the box.
+
+    All atoms shift by whole box lengths, so the protein geometry does not change.
+    The ligand must be smaller than half the box; true for drug-like ligands.
+    """
+    box = np.asarray(box[:3], dtype=float)
+    pos = lig_atoms.positions.astype(float)
+    delta = pos - pos[0]
+    delta -= box * np.round(delta / box)
+    pos = pos[0] + delta
+    shift = np.floor(pos.mean(axis=0) / box) * box
+    u.atoms.positions = (u.atoms.positions - shift).astype(np.float32)
+    lig_atoms.positions = (pos - shift).astype(np.float32)
 
 
 def _time_ps(ts) -> float | None:
@@ -526,3 +590,114 @@ def _sort_text(value) -> str:
 
 def _natural_key(value):
     return [int(p) if p.isdigit() else p.lower() for p in _NATURAL.split(str(value))]
+
+
+def contact_lifetime(interactions: pd.DataFrame, frame_ids: list[int]) -> pd.DataFrame:
+    """Per residue and ligand pair: frames seen, runs of consecutive analysed frames, first and last frame."""
+    columns = ["residue", "ligand_atom", "frames_seen", "longest_run", "runs", "first_frame", "last_frame"]
+    if interactions.empty:
+        return pd.DataFrame(columns=columns)
+    position = {frame: index for index, frame in enumerate(frame_ids)}
+    rows = []
+    for (residue, ligand_atom), group in interactions.groupby(["residue", "ligand_atom"], sort=False):
+        spots = sorted({position[f] for f in group.frame if f in position})
+        runs = [1]
+        for a, b in zip(spots, spots[1:]):
+            if b == a + 1:
+                runs[-1] += 1
+            else:
+                runs.append(1)
+        rows.append({
+            "residue": residue, "ligand_atom": ligand_atom, "frames_seen": len(spots),
+            "longest_run": max(runs), "runs": len(runs),
+            "first_frame": frame_ids[spots[0]], "last_frame": frame_ids[spots[-1]],
+        })
+    return pd.DataFrame(rows, columns=columns)
+
+
+def compare_runs(current: AnalysisResult, reference: AnalysisResult) -> pd.DataFrame:
+    """Pair occupancy of two runs side by side, in percentage points."""
+    columns = ["Residue", "Ligand atom / group", "This run (%)", "Kept run (%)", "Change (points)"]
+
+    def occupancy(result):
+        if result.interactions.empty:
+            return pd.Series(dtype=float)
+        pairs = result.interactions.groupby(["residue", "ligand_atom"]).frame.nunique()
+        return (pairs * 100 / result.frames).round(1)
+
+    this_run, kept_run = occupancy(current), occupancy(reference)
+    if this_run.empty and kept_run.empty:
+        return pd.DataFrame(columns=columns)
+    table = pd.concat({"This run (%)": this_run, "Kept run (%)": kept_run}, axis=1)
+    table["Change (points)"] = (table["This run (%)"] - table["Kept run (%)"]).round(1)
+    return table.reset_index().rename(columns={"residue": "Residue", "ligand_atom": "Ligand atom / group"})[columns]
+
+
+RESULT_VERSION = 1
+
+
+def save_result(result: AnalysisResult, info: TrajectoryInfo, settings: dict) -> bytes:
+    """Serialize a result with its input summary and run settings as JSON bytes."""
+    payload = {
+        "version": RESULT_VERSION,
+        "settings": settings,
+        "info": {"ligands": [asdict(c) for c in info.ligands], "n_frames": info.n_frames,
+                 "n_atoms": info.n_atoms, "dt_ps": info.dt_ps},
+        "result": {
+            "interactions": result.interactions.to_dict(orient="records"),
+            "interaction_columns": list(result.interactions.columns),
+            "residue_frames": result.residue_frames.to_dict(orient="records"),
+            "residue_frame_columns": list(result.residue_frames.columns),
+            "residue_info": result.residue_info.reset_index().to_dict(orient="records"),
+            "residue_info_columns": [result.residue_info.index.name or "label"] + list(result.residue_info.columns),
+            "matrix": result.matrix.to_dict(orient="index"),
+            "matrix_columns": list(result.matrix.columns),
+            "occupancy": result.occupancy.to_dict(orient="index"),
+            "occupancy_columns": list(result.occupancy.columns),
+            "frames": result.frames,
+            "ligand_label": result.ligand_label,
+            "ligand_resname": result.ligand_resname,
+            "ligand_resid": result.ligand_resid,
+            "ligand_pdb": result.ligand_pdb,
+            "snapshot": result.snapshot,
+            "frame_ids": list(result.frame_ids),
+            "contact_paths": {str(k): [list(map(float, p)) for p in v] for k, v in result.contact_paths.items()},
+        },
+    }
+    return json.dumps(payload).encode()
+
+
+def load_result(data) -> tuple[AnalysisResult, TrajectoryInfo, dict]:
+    """Load a result written by save_result. Raises ValueError on bad input."""
+    try:
+        payload = json.loads(bytes(data).decode())
+        if payload.get("version") != RESULT_VERSION:
+            raise ValueError("unsupported result version")
+        saved, info = payload["result"], payload["info"]
+
+        def frame(records, columns):
+            return pd.DataFrame(records, columns=columns)
+
+        residue_columns = saved["residue_info_columns"]
+        result = AnalysisResult(
+            interactions=frame(saved["interactions"], saved["interaction_columns"]),
+            residue_frames=frame(saved["residue_frames"], saved["residue_frame_columns"]),
+            residue_info=frame(saved["residue_info"], residue_columns).set_index(residue_columns[0]),
+            matrix=pd.DataFrame.from_dict(saved["matrix"], orient="index").reindex(columns=saved["matrix_columns"]),
+            occupancy=pd.DataFrame.from_dict(saved["occupancy"], orient="index").reindex(columns=saved["occupancy_columns"]),
+            frames=int(saved["frames"]),
+            ligand_label=saved["ligand_label"],
+            ligand_resname=saved["ligand_resname"],
+            ligand_resid=int(saved["ligand_resid"]),
+            ligand_pdb=saved["ligand_pdb"],
+            snapshot=saved["snapshot"],
+            frame_ids=[int(f) for f in saved["frame_ids"]],
+            contact_paths={int(k): tuple(tuple(p) for p in v) for k, v in saved["contact_paths"].items()},
+        )
+        trajectory = TrajectoryInfo(
+            ligands=[LigandCandidate(**c) for c in info["ligands"]],
+            n_frames=int(info["n_frames"]), n_atoms=int(info["n_atoms"]), dt_ps=info["dt_ps"],
+        )
+        return result, trajectory, payload["settings"]
+    except Exception as exc:
+        raise ValueError(f"Not a valid saved result: {exc}") from exc
