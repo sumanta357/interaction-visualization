@@ -4,7 +4,7 @@ The contact map shows one line per distinct combination of residue, protein atom
 
 Ligand percentages include any matching interaction at that site. A group such as an aromatic ring gets one marker at its centre. The figure key lists its members. A group member only receives an individual label when it also has a single-atom contact. Ambiguous atom matches are omitted from the drawing with a warning and remain in the table.
 
-The 3D pocket shows the first selected frame. Each dashed line uses the PLIP atom positions or group centres. The label gives the residue, ligand site and PLIP distance in Å. Water bridges pass through the water oxygen and report the ligand–water distance. Choose **Whole pocket** to label nearby residues or **Hidden** to suppress residue names. Use the separate toggle for ligand names and distances.
+The 3D pocket shows the first selected frame. Each dashed line uses the PLIP atom positions or group centres. The label gives the residue, ligand site and PLIP distance in Å. Water bridges pass through the water oxygen and report the ligand–water distance. Choose **Whole pocket** to label nearby residues or **Hidden** to suppress residue names. Use the separate toggle for ligand names and distances. **Protein style** shows the protein as ball and stick, sticks or lines. **Ligand colors** uses one color or colors each atom by element. **Background** is white or black. **Pocket PDB for PyMOL** downloads the frame, and **PyMOL script (.pml)** adds the selected style, colors and PLIP contact lines. Put both files in one folder and run the PML with File → Run Script in PyMOL.
 
 The camera icon exports the rotated scene at 4500 × 3600 pixels. The publication layout uses a separate fixed orthographic projection with external labels and up to 14 contacts per panel. Download each panel as a 4800-pixel-wide PNG at 600 dpi, SVG or PDF.
 
@@ -43,8 +43,7 @@ Use those two proxy flags only on a trusted local preview. Do not expose that se
 3. Pick the ligand residue. Candidates are all non-protein, non-water residues, sorted by heavy-atom count.
 4. Pick a frame stride (in frames, or in ps when the trajectory has a time step) and a maximum number of frames.
 5. Click **Analyse**. Filter by type, residue, minimum pair occupancy (10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
-6. Use **Keep this run for comparison** to keep a run, analyse another input, and compare pair occupancy side by side.
-7. Use **Save result (JSON)** to download a finished run. Upload it under **Load saved result** to see the same tables, diagram and 3D view without analysing again.
+6. Use **Save result (JSON)** to download a finished run. Upload it under **Load saved result** to see the same tables, diagram and 3D view without analysing again.
 
 Occupancy is shown to one decimal place in the diagram, heatmap and tables. The minimum occupancy filter compares this same value, so a contact shown as 50% passes "≥ 50%". The **Contact summary** table also gives the longest run of consecutive analysed frames, the number of separate runs, and the first and last frame with each contact.
 
