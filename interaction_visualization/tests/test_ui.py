@@ -33,10 +33,11 @@ def test_demo_dashboard():
         assert not ui.exception and not ui.error
     ui.multiselect[0].set_value(["Hydrogen bond"]).run()
     assert ui.metric[2].value == "1"
-    ui.multiselect(key="occupancy").set_value([100]).run()
+    assert ui.selectbox(key="occupancy").value is None
+    ui.selectbox(key="occupancy").set_value(100).run()
     assert ui.metric[2].value == "1" and not ui.exception
-    ui.multiselect(key="occupancy").set_value([90]).run()
-    assert ui.metric[2].value == "0" and not ui.exception
+    ui.selectbox(key="occupancy").set_value(10).run()
+    assert ui.metric[2].value == "1" and not ui.exception
     ui.number_input(key="distance").set_value(0.1).run()
     assert ui.metric[2].value == "0"
     assert not ui.exception

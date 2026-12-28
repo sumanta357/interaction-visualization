@@ -42,7 +42,7 @@ Use those two proxy flags only on a trusted local preview. Do not expose that se
 2. Upload a topology (`.tpr`, `.gro`, `.pdb`, `.psf`, `.pqr`) and optionally a trajectory (`.xtc`, `.trr`, `.dcd`, `.pdb`, `.gro`).
 3. Pick the ligand residue. Candidates are all non-protein, non-water residues, sorted by heavy-atom count.
 4. Pick a frame stride and a maximum number of frames.
-5. Click **Analyse**. Filter by type, residue, pair occupancy (pick one or more values from 10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
+5. Click **Analyse**. Filter by type, residue, minimum pair occupancy (10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
 
 On the one-frame demo every contact is 100%, so the heat is uniform. Upload a trajectory to see the heat change between atoms and residues.
 
@@ -135,4 +135,4 @@ The tests use the bundled single-frame demo and a two-frame XTC made from it in 
 
 The bundled reference uses [RCSB PDB 1EVE](https://www.rcsb.org/structure/1EVE) protein ATOM records and E20 HETATM records, keeping blank or A alternate locations. Waters and other hetero residues are omitted to match the nine-contact test fixture. Uploads retain nearby waters for water-bridge detection.
 
-Use Python 3.12 on Streamlit Community Cloud with entry point `interaction_visualization/app.py`. Linux dependencies are listed in `packages.txt`. Each upload is limited to 190 MiB. Analysis runs in a separate process. Only the bundled demo is cached across sessions. Each run uses temporary copies of uploaded files. Large jobs can exceed free hosting memory.
+Use Python 3.12 on Streamlit Community Cloud with entry point `interaction_visualization/app.py`. Linux dependencies are listed in `packages.txt`. Each upload is limited to 190 MiB. Analysis runs in a separate process. Only the bundled demo is cached across sessions. Each run uses temporary files for uploads. Large jobs can exceed free hosting memory.

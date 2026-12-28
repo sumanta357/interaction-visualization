@@ -152,11 +152,11 @@ if __name__ == "__main__":
             a,b = st.columns(2)
             types = a.multiselect("Interaction type", sorted(df.type.unique()),key="types")
             residues = b.multiselect("Residue", sorted(df.residue.unique()),key="residues")
-            occupancies = a.multiselect("Pair occupancy (%)",options=list(range(10,101,10)),key="occupancy",
-                placeholder="All occupancies")
+            minimum = a.selectbox("Minimum pair occupancy (%)",[None]+list(range(10,101,10)),key="occupancy",
+                format_func=lambda v: "All" if v is None else f"≥ {v}%")
             maximum = b.number_input("Maximum distance (Å)",0.0,value=float(df.distance_A.max()),step=.1,format="%.3f",key="distance")
-            st.caption("Occupancy counts distinct frames after applying the type, residue and distance filters. Each value is rounded to the nearest 10%.")
-            df = filter_contacts(df,raw.frames,types,residues,maximum,occupancies)
+            st.caption("Occupancy counts distinct frames after applying the type, residue and distance filters. Each value is rounded to the nearest 10%. Shows contacts at or above the minimum.")
+            df = filter_contacts(df,raw.frames,types,residues,maximum,minimum)
     result = replace(raw,interactions=df)
     for col,(title,value) in zip(st.columns(4),[
             ("Frames",raw.frames),("Contacting residues",df.residue.nunique()),
@@ -210,4 +210,3 @@ if __name__ == "__main__":
     st.dataframe(rows,hide_index=True,width="stretch")
     st.download_button("Download table CSV",rows.to_csv(index=False),table.lower().replace(" ","_")+".csv","text/csv")
     st.caption(f"PLIP 3.0.2 · {CUTOFF_A:g} Å binding-site cutoff · Water bridges report ligand–water distance.")
-
