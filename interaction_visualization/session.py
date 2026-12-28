@@ -72,14 +72,15 @@ def run(paths, params, update):
             process.join()
 
 
-def filter_contacts(df, frames, types=(), residues=(), distance=None, minimum=0):
+def filter_contacts(df, frames, types=(), residues=(), distance=None, occupancies=()):
     if types:
         df = df[df.type.isin(types)]
     if residues:
         df = df[df.residue.isin(residues)]
     if distance is not None:
         df = df[df.distance_A <= distance]
-    if minimum and not df.empty:
+    if occupancies and not df.empty:
         counts = df.groupby(["residue", "ligand_atom"]).frame.transform("nunique")
-        df = df[counts * 100 >= minimum * frames]
+        bucket = ((counts * 100 / frames).round().div(10).round() * 10).clip(lower=10)
+        df = df[bucket.isin(occupancies)]
     return df

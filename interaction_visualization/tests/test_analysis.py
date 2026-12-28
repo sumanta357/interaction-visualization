@@ -166,6 +166,19 @@ def test_split_ligand_is_rejected(tmp_path):
         analyze(split, None, ligand_index, max_frames=1)
 
 
+def test_occupancy_multiselect_filter():
+    from session import filter_contacts
+    frames = {r: range(n) for r, n in (("RES 1", 20), ("RES 2", 10), ("RES 3", 6), ("RES 4", 1))}
+    df = pd.DataFrame([(r, "C1", f, "Hydrophobic") for r, fs in frames.items() for f in fs],
+                      columns=["residue", "ligand_atom", "frame", "type"])
+    # Occupancies: 100%, 50%, 30%, 5% (bucket 10%).
+    cases = [([], {"RES 1", "RES 2", "RES 3", "RES 4"}), ([100], {"RES 1"}),
+             ([50, 30], {"RES 2", "RES 3"}), ([80, 90], set()),
+             ([10, 100], {"RES 1", "RES 4"})]
+    for selected, expected in cases:
+        assert set(filter_contacts(df, 20, occupancies=selected).residue) == expected
+
+
 def test_stride_and_invalid_inputs(tmp_path):
     with pytest.raises(ValueError):
         analyze(DEMO, None, 534, stride=0)
