@@ -8,7 +8,7 @@ if __name__ == "__main__":
     import streamlit as st
 
     from analysis import (AnalysisResult, CUTOFF_A, contact_lifetime, inspect_trajectory,
-                          load_result, save_result)
+                          save_result)
     from diagram import TYPE_COLORS, interaction_diagram
     from session import demo_trajectory, filter_contacts, fingerprint, inputs, run
     import views
@@ -62,7 +62,6 @@ if __name__ == "__main__":
         st.header("Input files")
         topology = st.file_uploader("Topology", type=["tpr","gro","pdb","psf","pqr"], key="top", max_upload_size=190)
         trajectory = st.file_uploader("Trajectory · optional", type=["xtc","trr","dcd","pdb","gro"], key="traj", max_upload_size=190)
-        saved_file = st.file_uploader("Load saved result · optional", type=["json"], key="saved")
         st.caption("190 MiB per file. A split ligand is made whole automatically.")
         dark = st.toggle("Dark canvas", value=False)
         st.divider()
@@ -78,18 +77,9 @@ if __name__ == "__main__":
     .stButton button,.stDownloadButton button{border-radius:8px}
     </style>""")
     st.title("Ligand interaction map")
-    loaded = None
-    if saved_file is not None and topology is None and trajectory is None:
-        try:
-            loaded = load_result(saved_file.getvalue())
-        except Exception as exc:
-            st.error(f"Could not load the saved result. {exc}")
-            st.stop()
-    demo = topology is None and trajectory is None and loaded is None
+    demo = topology is None and trajectory is None
     if demo:
         st.caption("1EVE demo  /  Acetylcholinesterase + donepezil  ·  12 frames in three ligand poses, so occupancy varies.")
-    elif loaded is not None:
-        st.text(f"Saved result  /  {saved_file.name}")
     elif not topology:
         st.warning("Add the topology that matches this trajectory.")
         st.stop()
@@ -103,15 +93,11 @@ if __name__ == "__main__":
 
 
     try:
-        key = "demo" if demo else (("saved", fingerprint(saved_file)) if loaded is not None else (fingerprint(topology), fingerprint(trajectory)))
+        key = "demo" if demo else (fingerprint(topology), fingerprint(trajectory))
         if key != state.get("source"):
             for name in ("result", "settings", "info", "types", "residues", "occupancy", "distance", "ligand", "start", "end", "stride", "stride_unit", "stride_ps", "limit"):
                 state.pop(name, None)
             state.source = key
-            if loaded is not None:
-                state.result, state.info, state.settings = loaded
-                state.ligand = state.settings["ligand_index"]
-                state.start, state.stride, state.limit = state.settings["start"], state.settings["stride"], state.settings["max_frames"]
         if "info" not in state:
             with source() as paths:
                 state.info = inspect_trajectory(*paths)
@@ -145,8 +131,7 @@ if __name__ == "__main__":
                 stride = st.number_input("Stride", 1, last + 1, 1, key="stride")
             cap = min(500, (end-start)//stride + 1)
             limit = st.number_input("Frame limit", 1, cap, min(cap,20), key="limit")
-        clicked = st.button(f"Analyse {limit} frame" + ("s" if limit != 1 else ""),type="primary",width="stretch",key="analyse",
-                            disabled=loaded is not None and topology is None)
+        clicked = st.button(f"Analyse {limit} frame" + ("s" if limit != 1 else ""),type="primary",width="stretch",key="analyse")
         st.caption("For the full interface theme, open Settings → Theme in the app menu.")
     params = dict(ligand_index=ligand.index, start=start, stride=stride, max_frames=limit)
     stale = "result" in state and not hasattr(state.result, "contact_paths")
