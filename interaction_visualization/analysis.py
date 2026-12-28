@@ -615,24 +615,6 @@ def contact_lifetime(interactions: pd.DataFrame, frame_ids: list[int]) -> pd.Dat
     return pd.DataFrame(rows, columns=columns)
 
 
-def compare_runs(current: AnalysisResult, reference: AnalysisResult) -> pd.DataFrame:
-    """Pair occupancy of two runs side by side, in percentage points."""
-    columns = ["Residue", "Ligand atom / group", "This run (%)", "Kept run (%)", "Change (points)"]
-
-    def occupancy(result):
-        if result.interactions.empty:
-            return pd.Series(dtype=float)
-        pairs = result.interactions.groupby(["residue", "ligand_atom"]).frame.nunique()
-        return (pairs * 100 / result.frames).round(1)
-
-    this_run, kept_run = occupancy(current), occupancy(reference)
-    if this_run.empty and kept_run.empty:
-        return pd.DataFrame(columns=columns)
-    table = pd.concat({"This run (%)": this_run, "Kept run (%)": kept_run}, axis=1)
-    table["Change (points)"] = (table["This run (%)"] - table["Kept run (%)"]).round(1)
-    return table.reset_index().rename(columns={"residue": "Residue", "ligand_atom": "Ligand atom / group"})[columns]
-
-
 RESULT_VERSION = 1
 
 
