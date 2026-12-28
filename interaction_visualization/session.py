@@ -1,4 +1,5 @@
 """Per-session input lifecycle and per-run PLIP process."""
+import os
 from contextlib import contextmanager
 from hashlib import sha256
 from multiprocessing import get_context
@@ -7,6 +8,26 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 LIMIT = 190 * 1024**2
+
+
+def demo_trajectory(topology, target):
+    """Write the 12-frame demo trajectory from the one-frame demo PDB and return its path."""
+    target = Path(target)
+    if not target.exists():
+        atoms = [line for line in Path(topology).read_text().splitlines(keepends=True)
+                 if line.startswith(("ATOM", "HETATM"))]
+        models = []
+        for model, shift in enumerate((0, 0, 0, 5, 5, 5, 0, 0, 0, 8, 8, 8), 1):
+            models.append(f"MODEL     {model:4d}\n")
+            for line in atoms:
+                if line[17:20].strip() == "E20":
+                    line = line[:30] + f"{float(line[30:38]) + shift:8.3f}" + line[38:]
+                models.append(line)
+            models.append("ENDMDL\n")
+        temp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+        temp.write_text("".join(models))
+        temp.replace(target)
+    return target
 
 
 def fingerprint(file):
@@ -80,7 +101,8 @@ def filter_contacts(df, frames, types=(), residues=(), distance=None, minimum=No
     if distance is not None:
         df = df[df.distance_A <= distance]
     if minimum is not None and not df.empty:
+        # Same 1-decimal percentage that the diagram, heatmap and tables show.
         counts = df.groupby(["residue", "ligand_atom"]).frame.transform("nunique")
-        bucket = ((counts * 100 / frames).round().div(10).round() * 10).clip(lower=10)
-        df = df[bucket >= minimum]
+        percent = (counts * 100 / frames).round(1)
+        df = df[percent >= minimum]
     return df
