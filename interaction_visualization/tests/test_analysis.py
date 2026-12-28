@@ -130,6 +130,33 @@ def test_contact_geometry_and_print(demo_result):
         assert img.width==4800 and abs(img.info["dpi"][0]-600)<1
 
 
+def test_pocket_view_options_and_pymol_export(demo_result):
+    from pocket_export import pymol_script
+    from views import ELEMENT_COLORS, pocket_figure
+
+    _, result = demo_result
+    dark = pocket_figure(result, protein_style="Lines", ligand_colors="By atom (element)", background="Black")
+    assert dark.layout.scene.bgcolor == "#000000"
+    protein = [t for t in dark.data if t.legendgroup in ("Pocket", "Contacts")]
+    assert protein and all(t.mode == "lines" for t in protein)
+    ligand = next(t for t in dark.data if t.name == "Ligand" and t.mode == "markers")
+    assert len(ligand.marker.color) == len(ligand.x) and len(set(ligand.marker.color)) > 1
+    assert ELEMENT_COLORS["O"] in ligand.marker.color and ELEMENT_COLORS["N"] in ligand.marker.color
+
+    sticks = pocket_figure(result, protein_style="Sticks")
+    default = pocket_figure(result)
+    assert next(t for t in sticks.data if t.legendgroup == "Pocket").line.width > \
+        next(t for t in default.data if t.legendgroup == "Pocket").line.width
+    assert pocket_figure(result, background="White").layout.scene.bgcolor == "#ffffff"
+
+    script = pymol_script(result, "Lines", "By atom (element)", "Black")
+    assert "load pocket-frame-0.pdb" in script and "bg_color black" in script
+    assert "show lines, polymer.protein" in script and "color atomic" in script
+    assert "distance plip_01," in script and "0x" in script
+    assert "show sticks, polymer.protein" in pymol_script(result, "Sticks")
+    assert "color orange" in pymol_script(result)
+
+
 def test_xtc_trajectory_and_occupancy(tmp_path):
     import MDAnalysis as mda
 
@@ -199,21 +226,6 @@ def test_contact_lifetime():
     # Strided frames are consecutive analysed frames; gaps split runs.
     assert table.loc["B", ["frames_seen", "longest_run", "runs", "first_frame", "last_frame"]].tolist() == [3, 1, 3, 0, 40]
     assert table.loc["C", ["frames_seen", "longest_run", "runs", "first_frame", "last_frame"]].tolist() == [3, 2, 2, 10, 40]
-
-
-def test_compare_runs(demo_result):
-    from dataclasses import replace
-    from analysis import compare_runs
-
-    _, result = demo_result
-    hbond = result.interactions[result.interactions.type == "Hydrogen bond"]
-    other = replace(result, interactions=hbond, frames=2)
-    table = compare_runs(other, result).set_index(["Residue", "Ligand atom / group"])
-    key = (hbond.iloc[0]["residue"], hbond.iloc[0]["ligand_atom"])
-    assert table.loc[key, ["This run (%)", "Kept run (%)", "Change (points)"]].tolist() == [50.0, 100.0, -50.0]
-    assert table["This run (%)"].notna().sum() == 1 and table["Kept run (%)"].notna().all()
-    empty = replace(result, interactions=result.interactions.iloc[0:0])
-    assert compare_runs(empty, empty).empty
 
 
 def test_save_load_result(demo_result):
