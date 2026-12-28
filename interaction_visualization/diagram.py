@@ -47,7 +47,7 @@ def _curve(start, y, ax, ay, sign, obstacles):
     return "M" + " C".join(["%g %g"%ctrl[0], " ".join("%g %g"%p for p in ctrl[1:])]), points
 
 
-def _atom_labels(atom_xy, atom_heat, bonds, scale, routes):
+def _atom_labels(atom_xy, atom_heat, bonds, scale, routes, frames=None, counts=None):
     """Attach each occupancy to its exact atom, preferring space clear of bonds."""
     occupied = []
     leaders, labels = [], []
@@ -75,7 +75,7 @@ def _atom_labels(atom_xy, atom_heat, bonds, scale, routes):
         _, cx, cy = min(choices, default=(0,x,y-32))
         occupied.append((cx,cy,w,h))
         leaders.append(f'<path d="M{x:.1f} {y:.1f} L{cx:.1f} {cy:.1f}" stroke="#07867c" stroke-width="1.4"/><circle cx="{x:.1f}" cy="{y:.1f}" r="2.6" fill="#07867c"/>')
-        labels.append(f'<g class="ligand-contact" data-site="{escape(name)}" transform="translate({cx:.1f},{cy:.1f})" font-family="{FONT}" font-size="{font}" font-weight="700" text-anchor="middle"><rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" rx="5" fill="#effcf9" stroke="#07867c"/><text y="{-font*.12}" fill="#103748">{escape(name)}</text><text y="{font*.93}" fill="#006258">{percent(heat)}</text></g>')
+        labels.append(f'<g class="ligand-contact" data-site="{escape(name)}" transform="translate({cx:.1f},{cy:.1f})" font-family="{FONT}" font-size="{font}" font-weight="700" text-anchor="middle"><title>{escape(name)} · {counts.get(name, 0) if counts else 0} of {frames or 0} frames</title><rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" rx="5" fill="#effcf9" stroke="#07867c"/><text y="{-font*.12}" fill="#103748">{escape(name)}</text><text y="{font*.93}" fill="#006258">{percent(heat)}</text></g>')
     return "".join(leaders + labels)
 
 
@@ -128,7 +128,7 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True
         xy = np.mean([atom_xy[a] for a in names], axis=0)
         targets[key] = tuple(xy)
         seen.setdefault(key,set()).update(rows.frame)
-        links.append((xy, res, kind, key, protein, rows.frame.nunique()/frame_count, rows.distance_A.min()))
+        links.append((xy, res, kind, key, protein, rows.frame.nunique()/frame_count, rows.distance_A.min(), rows.frame.nunique()))
     links.sort(key=lambda r:r[0][0])
     mid = (len(links)+1)//2
     pitch = 100 * max(label_scale,1)
@@ -148,7 +148,7 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True
     paths, markers, routes = [], [], []
     for side, subset in enumerate([links[:mid],links[mid:]]):
         subset.sort(key=lambda r:r[0][1])
-        for i,(xy,res,kind,key,protein,heat,distance) in enumerate(subset):
+        for i,(xy,res,kind,key,protein,heat,distance,seen_frames) in enumerate(subset):
             ax,ay = xy
             ay += offset
             y = 90 + body*(i+.5)/len(subset)
@@ -160,7 +160,7 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True
             path, route = _curve(start,y,ax,ay,sign,others)
             routes.append(route - [0,offset])
             dash = {"Hydrophobic":"3 5","Pi-stacking":"10 4","Pi-cation":"10 3 2 3","Water bridge":"2 3"}.get(kind,"none")
-            paths.append(f'<path class="contact-link" data-target="{escape(key)}" d="{path}" fill="none" stroke="{color}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="{dash}"><title>{escape(res)} · {escape(protein)} → {escape(key)} · {escape(kind)} · {distance:.2f} Å · {heat:.1%}</title></path>')
+            paths.append(f'<path class="contact-link" data-target="{escape(key)}" d="{path}" fill="none" stroke="{color}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="{dash}"><title>{escape(res)} · {escape(protein)} → {escape(key)} · {escape(kind)} · {distance:.2f} Å · {heat:.1%} · {seen_frames} of {frame_count} frames</title></path>')
             markers.append(f'<circle cx="{ax}" cy="{ay}" r="{9 if key in groups.values() else 5}" stroke="{color}" stroke-width="2.4" fill="none"/>')
             parts.append(f'<rect x="{left}" y="{y-41}" width="188" height="82" rx="8" fill="#f5f8fa" stroke="#dae3e9"/><rect x="{start-2}" y="{y-30}" width="4" height="60" rx="2" fill="{color}"/>')
             text(left+10,y-19,res,min(16*label_scale,157/max(len(res),1)),INK,700)
@@ -177,7 +177,8 @@ def interaction_diagram(result: AnalysisResult, label_scale=1.0, show_atoms=True
     if show_atoms and targets:
         bonds = [(atom_names[b.GetBeginAtomIdx()],atom_names[b.GetEndAtomIdx()]) for b in mol.GetBonds()]
         heat = {key:len(ids)/frame_count for key,ids in seen.items()}
-        parts.append(f'<g transform="translate(0,{offset})">' + _atom_labels({**atom_xy,**targets},heat,bonds,label_scale,routes) + '</g>')
+        counts = {key:len(ids) for key,ids in seen.items()}
+        parts.append(f'<g transform="translate(0,{offset})">' + _atom_labels({**atom_xy,**targets},heat,bonds,label_scale,routes,frame_count,counts) + '</g>')
     rule(footer)
     text(24,footer+25,"Contact bars show pair occupancy. Ligand labels count frames with any contact at that site.",14,INK,600)
     text(24,footer+47,"Protein atoms → ligand site    ·    Circles mark contact positions    ·    PLIP 3.0.2",13,MUTED)
