@@ -7,7 +7,7 @@ if __name__ == "__main__":
     import pandas as pd
     import streamlit as st
 
-    from analysis import (AnalysisResult, CUTOFF_A, compare_runs, contact_lifetime, inspect_trajectory,
+    from analysis import (AnalysisResult, CUTOFF_A, contact_lifetime, inspect_trajectory,
                           load_result, save_result)
     from diagram import TYPE_COLORS, interaction_diagram
     from session import demo_trajectory, filter_contacts, fingerprint, inputs, run
@@ -197,20 +197,6 @@ if __name__ == "__main__":
             ("Frames",raw.frames),("Contacting residues",df.residue.nunique()),
             ("Interactions",len(df)),("Shortest distance",f"{df.distance_A.min():.2f} Å" if len(df) else "—")]):
         col.metric(title,value)
-    source_label = "Demo" if demo else (saved_file.name if loaded is not None else " + ".join(f.name for f in (topology, trajectory) if f is not None))
-    if "comparison" in state:
-        kept_label, kept = state.comparison
-        with st.expander(f"Compare with kept run · {kept_label}", expanded=True):
-            table = compare_runs(raw, kept)
-            st.dataframe(table, hide_index=True, width="stretch")
-            c1, c2 = st.columns(2)
-            c1.download_button("Comparison CSV", table.to_csv(index=False), "comparison.csv", "text/csv")
-            if c2.button("Clear comparison", key="clear_comparison"):
-                del state["comparison"]
-                st.rerun()
-    elif st.button("Keep this run for comparison", key="keep_comparison"):
-        state.comparison = (source_label, raw)
-        st.rerun()
     mode = st.segmented_control("View",["Diagram","Heatmap","3D pocket","Timeline"],default="Diagram",label_visibility="collapsed") or "Diagram"
     if mode == "3D pocket":
         views.structure(result)
