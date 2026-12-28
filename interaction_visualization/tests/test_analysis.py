@@ -7,6 +7,7 @@ from MDAnalysis.coordinates.XTC import XTCWriter
 
 from analysis import CUTOFF_A, analyze, inspect_trajectory
 from diagram import interaction_diagram
+from session import demo_trajectory
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo" / "1EVE_donepezil.pdb"
@@ -121,7 +122,11 @@ def test_contact_geometry_and_print(demo_result):
     assert contact_rows(sub)[0][2]=="O24"
     svg = print_svg(result,fig,rows)
     assert "O24" in svg and "4.00 Å" in svg and "TRP 279" in svg
-    with Image.open(BytesIO(png_bytes(svg))) as img:
+    try:
+        png = png_bytes(svg)
+    except OSError:
+        pytest.skip("Cairo library is not available for PNG export")
+    with Image.open(BytesIO(png)) as img:
         assert img.width==4800 and abs(img.info["dpi"][0]-600)<1
 
 
@@ -147,7 +152,7 @@ def test_xtc_trajectory_and_occupancy(tmp_path):
     assert result.matrix.loc["C12", "PHE 331 (A)"] == pytest.approx(3.52)
 
 
-def test_split_ligand_is_rejected(tmp_path):
+def test_split_ligand_is_repaired(tmp_path):
     import MDAnalysis as mda
     from MDAnalysis.coordinates.PDB import PDBWriter
 
@@ -162,8 +167,9 @@ def test_split_ligand_is_rejected(tmp_path):
         writer.write(u.atoms)
 
     ligand_index = next(c.index for c in inspect_trajectory(split).ligands if c.resname == "E20")
-    with pytest.raises(ValueError, match="split across periodic boundaries"):
-        analyze(split, None, ligand_index, max_frames=1)
+    result = analyze(split, None, ligand_index, max_frames=1)
+    assert result.frames == 1 and len(result.interactions) == 9
+    assert result.matrix.loc["C12", "PHE 331 (A)"] == pytest.approx(3.52)
 
 
 def test_occupancy_minimum_filter():
@@ -171,12 +177,107 @@ def test_occupancy_minimum_filter():
     frames = {r: range(n) for r, n in (("RES 1", 20), ("RES 2", 10), ("RES 3", 6), ("RES 4", 1))}
     df = pd.DataFrame([(r, "C1", f, "Hydrophobic") for r, fs in frames.items() for f in fs],
                       columns=["residue", "ligand_atom", "frame", "type"])
-    # Occupancies: 100%, 50%, 30%, 5% (bucket 10%). Threshold means at or above.
+    # Occupancies: 100%, 50%, 30%, 5%, compared with the shown 1-decimal percentage.
     cases = [(None, {"RES 1", "RES 2", "RES 3", "RES 4"}), (100, {"RES 1"}),
              (60, {"RES 1"}), (50, {"RES 1", "RES 2"}),
-             (30, {"RES 1", "RES 2", "RES 3"}), (10, {"RES 1", "RES 2", "RES 3", "RES 4"})]
+             (30, {"RES 1", "RES 2", "RES 3"}), (10, {"RES 1", "RES 2", "RES 3"})]
     for minimum, expected in cases:
         assert set(filter_contacts(df, 20, minimum=minimum).residue) == expected
+    # 199 of 200 frames is 99.5%: it passes 90% but not 100%.
+    edge = pd.DataFrame([("RES 5", "C1", f, "Hydrophobic") for f in range(199)], columns=df.columns)
+    assert set(filter_contacts(edge, 200, minimum=90).residue) == {"RES 5"}
+    assert filter_contacts(edge, 200, minimum=100).empty
+
+
+def test_contact_lifetime():
+    from analysis import contact_lifetime
+    df = pd.DataFrame(
+        {"residue": ["A"] * 5 + ["B"] * 3 + ["C"] * 3, "ligand_atom": ["C1"] * 11,
+         "frame": [0, 10, 20, 30, 40, 0, 20, 40, 10, 20, 40], "type": ["Hydrophobic"] * 11})
+    table = contact_lifetime(df, [0, 10, 20, 30, 40]).set_index("residue")
+    assert table.loc["A", ["frames_seen", "longest_run", "runs", "first_frame", "last_frame"]].tolist() == [5, 5, 1, 0, 40]
+    # Strided frames are consecutive analysed frames; gaps split runs.
+    assert table.loc["B", ["frames_seen", "longest_run", "runs", "first_frame", "last_frame"]].tolist() == [3, 1, 3, 0, 40]
+    assert table.loc["C", ["frames_seen", "longest_run", "runs", "first_frame", "last_frame"]].tolist() == [3, 2, 2, 10, 40]
+
+
+def test_compare_runs(demo_result):
+    from dataclasses import replace
+    from analysis import compare_runs
+
+    _, result = demo_result
+    hbond = result.interactions[result.interactions.type == "Hydrogen bond"]
+    other = replace(result, interactions=hbond, frames=2)
+    table = compare_runs(other, result).set_index(["Residue", "Ligand atom / group"])
+    key = (hbond.iloc[0]["residue"], hbond.iloc[0]["ligand_atom"])
+    assert table.loc[key, ["This run (%)", "Kept run (%)", "Change (points)"]].tolist() == [50.0, 100.0, -50.0]
+    assert table["This run (%)"].notna().sum() == 1 and table["Kept run (%)"].notna().all()
+    empty = replace(result, interactions=result.interactions.iloc[0:0])
+    assert compare_runs(empty, empty).empty
+
+
+def test_save_load_result(demo_result):
+    from analysis import RESULT_VERSION, load_result, save_result
+
+    info, result = demo_result
+    ligand_index = next(c.index for c in info.ligands if c.resname == "E20")
+    settings = {"ligand_index": ligand_index, "start": 0, "stride": 1, "max_frames": 1}
+    loaded, loaded_info, loaded_settings = load_result(save_result(result, info, settings))
+    assert loaded_settings == settings and loaded_info == info
+    assert loaded.frames == result.frames and loaded.frame_ids == result.frame_ids
+    assert loaded.ligand_label == result.ligand_label and loaded.ligand_pdb == result.ligand_pdb
+    assert loaded.snapshot == result.snapshot and loaded.contact_paths == result.contact_paths
+    pd.testing.assert_frame_equal(loaded.interactions, result.interactions)
+    pd.testing.assert_frame_equal(loaded.residue_frames, result.residue_frames)
+    pd.testing.assert_frame_equal(loaded.residue_info, result.residue_info)
+    pd.testing.assert_frame_equal(loaded.matrix, result.matrix)
+    pd.testing.assert_frame_equal(loaded.occupancy, result.occupancy)
+    with pytest.raises(ValueError, match="Not a valid saved result"):
+        load_result(b"not json")
+    with pytest.raises(ValueError, match="unsupported result version"):
+        load_result(save_result(result, info, settings).replace(str(RESULT_VERSION).encode(), b"0", 1))
+
+
+def test_multi_frame_demo_occupancy_and_diagram(tmp_path):
+    demo_traj = demo_trajectory(DEMO, tmp_path / "demo12.pdb")
+    info = inspect_trajectory(DEMO, demo_traj)
+    assert info.n_frames == 12 and info.dt_ps is None
+    ligand = next(c for c in info.ligands if c.resname == "E20")
+    result = analyze(DEMO, demo_traj, ligand.index, max_frames=12)
+    assert result.frames == 12 and len(result.interactions) == 123
+    pairs = result.interactions.groupby(["residue", "ligand_atom"]).frame.nunique() * 100 / 12
+    assert set(pairs.round(1)) == {25.0, 50.0, 75.0}
+    svg = interaction_diagram(result)
+    assert ">50%</text>" in svg and ">25%</text>" in svg
+    # No contact link is present in every frame, so no contact link shows 100%.
+    assert "100.0% ·" not in svg
+    assert "50.0% · 6 of 12 frames" in svg and "25.0% · 3 of 12 frames" in svg
+
+
+def test_multi_frame_diagram_and_parallel(tmp_path):
+    import MDAnalysis as mda
+
+    u = mda.Universe(str(DEMO))
+    ligand = next(r for r in u.residues if r.resname.strip() == "E20")
+    base = ligand.atoms.positions.copy()
+    xtc = tmp_path / "three.xtc"
+    with XTCWriter(str(xtc), n_atoms=len(u.atoms)) as writer:
+        writer.write(u.atoms)
+        writer.write(u.atoms)
+        ligand.atoms.positions = base + np.array([5.0, 0.0, 0.0], dtype=np.float32)
+        writer.write(u.atoms)
+
+    ligand_index = next(c.index for c in inspect_trajectory(DEMO, xtc).ligands if c.resname == "E20")
+    sequential = analyze(DEMO, xtc, ligand_index, max_frames=3, workers=1)
+    parallel = analyze(DEMO, xtc, ligand_index, max_frames=3)
+    assert parallel.frames == 3 and sequential.interactions.equals(parallel.interactions)
+    pairs = parallel.interactions.groupby(["residue", "ligand_atom"]).frame.nunique() * 100 / 3
+    # PHE 331 C12 appears in the two unchanged frames only: 66.7%, not 100%.
+    assert pairs.loc[("PHE 331 (A)", "C12")] == pytest.approx(66.6667, abs=0.01)
+    svg = interaction_diagram(parallel)
+    assert ">66.7%</text>" in svg and ">33.3%</text>" in svg
+    assert "100.0% ·" not in svg
+    assert "66.7% · 2 of 3 frames" in svg and "33.3% · 1 of 3 frames" in svg
 
 
 def test_stride_and_invalid_inputs(tmp_path):
