@@ -2,30 +2,42 @@
 if __name__ == "__main__":
     from dataclasses import replace
     from pathlib import Path
+    from tempfile import gettempdir
 
     import pandas as pd
     import streamlit as st
 
-    from analysis import AnalysisResult, CUTOFF_A, inspect_trajectory
+    from analysis import (AnalysisResult, CUTOFF_A, compare_runs, contact_lifetime, inspect_trajectory,
+                          load_result, save_result)
     from diagram import TYPE_COLORS, interaction_diagram
-    from session import filter_contacts, fingerprint, inputs, run
+    from session import demo_trajectory, filter_contacts, fingerprint, inputs, run
     import views
 
     DEMO = Path(__file__).resolve().parent / "demo" / "1EVE_donepezil.pdb"
+    DEMO_TRAJ = Path(gettempdir()) / "1EVE_donepezil_12frames.pdb"
     st.set_page_config(page_title="Contact atlas · PLIP", page_icon="◎", layout="wide",
                        initial_sidebar_state="auto")
 
+    SUMMARY_COLUMNS = ["Residue", "Ligand atom / group", "PLIP type(s)", "Lowest distance (Å)", "Occupancy (%)",
+                       "Longest run (frames)", "Separate runs", "First frame", "Last frame"]
+
     def _summary(result: AnalysisResult) -> pd.DataFrame:
         if result.interactions.empty:
-            return pd.DataFrame(columns=["Residue", "Ligand atom / group", "PLIP type(s)", "Lowest distance (Å)", "Occupancy (%)"])
+            return pd.DataFrame(columns=SUMMARY_COLUMNS)
         grouped = result.interactions.groupby(["residue", "ligand_atom"], as_index=False).agg(
             min_distance_A=("distance_A", "min"),
             frames_seen=("frame", "nunique"),
             types=("type", lambda values: ", ".join(dict.fromkeys(values))),
         )
-        grouped["Occupancy (%)"] = (grouped["frames_seen"] / result.frames * 100).round(2)
+        grouped["Occupancy (%)"] = (grouped["frames_seen"] / result.frames * 100).round(1)
+        lifetime = contact_lifetime(result.interactions, result.frame_ids)
+        grouped = grouped.merge(lifetime, on=["residue", "ligand_atom"], how="left")
         grouped = grouped.sort_values(["min_distance_A", "residue", "ligand_atom"])
-        return grouped.rename(columns={"residue": "Residue", "ligand_atom": "Ligand atom / group", "types": "PLIP type(s)", "min_distance_A": "Lowest distance (Å)"})[["Residue", "Ligand atom / group", "PLIP type(s)", "Lowest distance (Å)", "Occupancy (%)"]]
+        return grouped.rename(columns={
+            "residue": "Residue", "ligand_atom": "Ligand atom / group", "types": "PLIP type(s)",
+            "min_distance_A": "Lowest distance (Å)", "longest_run": "Longest run (frames)",
+            "runs": "Separate runs", "first_frame": "First frame", "last_frame": "Last frame",
+        })[SUMMARY_COLUMNS]
 
 
     def _all_interactions(result: AnalysisResult) -> pd.DataFrame:
@@ -50,7 +62,8 @@ if __name__ == "__main__":
         st.header("Input files")
         topology = st.file_uploader("Topology", type=["tpr","gro","pdb","psf","pqr"], key="top", max_upload_size=190)
         trajectory = st.file_uploader("Trajectory · optional", type=["xtc","trr","dcd","pdb","gro"], key="traj", max_upload_size=190)
-        st.caption("190 MiB per file. Use whole, centred molecules.")
+        saved_file = st.file_uploader("Load saved result · optional", type=["json"], key="saved")
+        st.caption("190 MiB per file. A split ligand is made whole automatically.")
         dark = st.toggle("Dark canvas", value=False)
         st.divider()
 
@@ -65,9 +78,18 @@ if __name__ == "__main__":
     .stButton button,.stDownloadButton button{border-radius:8px}
     </style>""")
     st.title("Ligand interaction map")
-    demo = topology is None and trajectory is None
+    loaded = None
+    if saved_file is not None and topology is None and trajectory is None:
+        try:
+            loaded = load_result(saved_file.getvalue())
+        except Exception as exc:
+            st.error(f"Could not load the saved result. {exc}")
+            st.stop()
+    demo = topology is None and trajectory is None and loaded is None
     if demo:
-        st.caption("1EVE demo  /  Acetylcholinesterase + donepezil  ·  One crystal frame, so every detected contact has 100% occupancy.")
+        st.caption("1EVE demo  /  Acetylcholinesterase + donepezil  ·  12 frames in three ligand poses, so occupancy varies.")
+    elif loaded is not None:
+        st.text(f"Saved result  /  {saved_file.name}")
     elif not topology:
         st.warning("Add the topology that matches this trajectory.")
         st.stop()
@@ -77,15 +99,19 @@ if __name__ == "__main__":
 
     def source():
         from contextlib import nullcontext
-        return nullcontext((str(DEMO), None)) if demo else inputs((topology, trajectory))
+        return nullcontext((str(DEMO), str(demo_trajectory(DEMO, DEMO_TRAJ)))) if demo else inputs((topology, trajectory))
 
 
     try:
-        key = "demo" if demo else (fingerprint(topology), fingerprint(trajectory))
+        key = "demo" if demo else (("saved", fingerprint(saved_file)) if loaded is not None else (fingerprint(topology), fingerprint(trajectory)))
         if key != state.get("source"):
-            for name in ("result", "settings", "info", "types", "residues", "occupancy", "distance", "ligand","start","end","stride","limit"):
+            for name in ("result", "settings", "info", "types", "residues", "occupancy", "distance", "ligand", "start", "end", "stride", "stride_unit", "stride_ps", "limit"):
                 state.pop(name, None)
             state.source = key
+            if loaded is not None:
+                state.result, state.info, state.settings = loaded
+                state.ligand = state.settings["ligand_index"]
+                state.start, state.stride, state.limit = state.settings["start"], state.settings["stride"], state.settings["max_frames"]
         if "info" not in state:
             with source() as paths:
                 state.info = inspect_trajectory(*paths)
@@ -108,10 +134,19 @@ if __name__ == "__main__":
             a, b = st.columns(2)
             start = a.number_input("First frame", 0, last, 0, key="start")
             end = b.number_input("Last frame", start, last, last, key="end")
-            stride = st.number_input("Stride", 1, last + 1, 1, key="stride")
+            step_unit = st.selectbox("Step unit", ["Frames", "Time (ps)"] if info.dt_ps else ["Frames"],
+                                     key="stride_unit", label_visibility="collapsed")
+            if info.dt_ps and step_unit == "Time (ps)":
+                step_ps = st.number_input("Stride (ps)", float(info.dt_ps), float(last * info.dt_ps),
+                                          float(info.dt_ps), float(info.dt_ps), key="stride_ps", format="%.3f")
+                stride = max(1, int(round(step_ps / info.dt_ps)))
+                st.caption(f"= {stride} frame step")
+            else:
+                stride = st.number_input("Stride", 1, last + 1, 1, key="stride")
             cap = min(500, (end-start)//stride + 1)
             limit = st.number_input("Frame limit", 1, cap, min(cap,20), key="limit")
-        clicked = st.button(f"Analyse {limit} frame" + ("s" if limit != 1 else ""),type="primary",width="stretch")
+        clicked = st.button(f"Analyse {limit} frame" + ("s" if limit != 1 else ""),type="primary",width="stretch",key="analyse",
+                            disabled=loaded is not None and topology is None)
         st.caption("For the full interface theme, open Settings → Theme in the app menu.")
     params = dict(ligand_index=ligand.index, start=start, stride=stride, max_frames=limit)
     stale = "result" in state and not hasattr(state.result, "contact_paths")
@@ -121,7 +156,7 @@ if __name__ == "__main__":
     def demo_analysis(options, schema_version):
         """Cache the demo with its PLIP contact coordinates."""
         # Cached calls must never mutate a Streamlit element from the caller.
-        return run((str(DEMO), None), options, lambda done, seconds: None)
+        return run((str(DEMO), str(demo_trajectory(DEMO, DEMO_TRAJ))), options, lambda done, seconds: None)
 
     if clicked or (demo and "result" not in state):
         state.pop("result",None)
@@ -130,7 +165,7 @@ if __name__ == "__main__":
             bar.progress(done / limit, text=f"Analysing frame {min(done+1, limit)} of {limit} · {seconds:.1f} s elapsed")
         try:
             with source() as paths:
-                state.result = demo_analysis(params, "contact-paths-v1") if demo else run(paths, params, update)
+                state.result = demo_analysis(params, "demo-frames-v2") if demo else run(paths, params, update)
             state.settings = params
             for k in ("types","residues","occupancy","distance"):
                 state.pop(k,None)
@@ -155,13 +190,27 @@ if __name__ == "__main__":
             minimum = a.selectbox("Minimum pair occupancy (%)",[None]+list(range(10,101,10)),key="occupancy",
                 format_func=lambda v: "All" if v is None else f"≥ {v}%")
             maximum = b.number_input("Maximum distance (Å)",0.0,value=float(df.distance_A.max()),step=.1,format="%.3f",key="distance")
-            st.caption("Occupancy counts distinct frames after applying the type, residue and distance filters. Each value is rounded to the nearest 10%. Shows contacts at or above the minimum.")
+            st.caption("Occupancy counts distinct frames with that contact after the type, residue and distance filters. Shows contacts at or above the minimum.")
             df = filter_contacts(df,raw.frames,types,residues,maximum,minimum)
     result = replace(raw,interactions=df)
     for col,(title,value) in zip(st.columns(4),[
             ("Frames",raw.frames),("Contacting residues",df.residue.nunique()),
             ("Interactions",len(df)),("Shortest distance",f"{df.distance_A.min():.2f} Å" if len(df) else "—")]):
         col.metric(title,value)
+    source_label = "Demo" if demo else (saved_file.name if loaded is not None else " + ".join(f.name for f in (topology, trajectory) if f is not None))
+    if "comparison" in state:
+        kept_label, kept = state.comparison
+        with st.expander(f"Compare with kept run · {kept_label}", expanded=True):
+            table = compare_runs(raw, kept)
+            st.dataframe(table, hide_index=True, width="stretch")
+            c1, c2 = st.columns(2)
+            c1.download_button("Comparison CSV", table.to_csv(index=False), "comparison.csv", "text/csv")
+            if c2.button("Clear comparison", key="clear_comparison"):
+                del state["comparison"]
+                st.rerun()
+    elif st.button("Keep this run for comparison", key="keep_comparison"):
+        state.comparison = (source_label, raw)
+        st.rerun()
     mode = st.segmented_control("View",["Diagram","Heatmap","3D pocket","Timeline"],default="Diagram",label_visibility="collapsed") or "Diagram"
     if mode == "3D pocket":
         views.structure(result)
@@ -191,9 +240,14 @@ if __name__ == "__main__":
                 fmt = st.radio("Image format",["SVG","PNG","PDF"],horizontal=True)
                 data = svg.encode()
                 if fmt != "SVG":
-                    import cairosvg
-                    data = (cairosvg.svg2png(bytestring=data,scale=3) if fmt=="PNG" else cairosvg.svg2pdf(bytestring=data))
-                st.download_button(f"Download {fmt}",data,"contacts."+fmt.lower(),{"PNG":"image/png","SVG":"image/svg+xml","PDF":"application/pdf"}[fmt])
+                    try:
+                        import cairosvg
+                        data = (cairosvg.svg2png(bytestring=data,scale=3) if fmt=="PNG" else cairosvg.svg2pdf(bytestring=data))
+                    except Exception:
+                        st.warning(f"{fmt} export needs the Cairo library. Use SVG, or install Cairo.")
+                        data = None
+                if data is not None:
+                    st.download_button(f"Download {fmt}",data,"contacts."+fmt.lower(),{"PNG":"image/png","SVG":"image/svg+xml","PDF":"application/pdf"}[fmt])
 
     st.subheader("Interaction data")
     table = st.radio("Table",["Contact summary","Interactions","Nearby residues"],horizontal=True,label_visibility="collapsed")
@@ -208,5 +262,8 @@ if __name__ == "__main__":
     if search:
         rows = rows[rows.astype(str).apply(lambda col:col.str.contains(search,case=False,regex=False)).any(axis=1)]
     st.dataframe(rows,hide_index=True,width="stretch")
-    st.download_button("Download table CSV",rows.to_csv(index=False),table.lower().replace(" ","_")+".csv","text/csv")
+    d1, d2 = st.columns(2)
+    d1.download_button("Download table CSV",rows.to_csv(index=False),table.lower().replace(" ","_")+".csv","text/csv")
+    d2.download_button("Save result (JSON)",save_result(raw, info, params),"contact_result.json","application/json")
     st.caption(f"PLIP 3.0.2 · {CUTOFF_A:g} Å binding-site cutoff · Water bridges report ligand–water distance.")
+
