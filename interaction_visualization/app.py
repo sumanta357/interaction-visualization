@@ -11,7 +11,7 @@ if __name__ == "__main__":
                           save_result)
     from diagram import TYPE_COLORS, interaction_diagram
     from session import demo_trajectory, filter_contacts, fingerprint, inputs, run
-    import views, trajectory as graphs
+    import auth, home, views, trajectory as graphs
 
     DEMO = Path(__file__).resolve().parent / "demo" / "1EVE_donepezil.pdb"
     DEMO_TRAJ = Path(gettempdir()) / "1EVE_donepezil_12frames.pdb"
@@ -57,15 +57,6 @@ if __name__ == "__main__":
 
 
 
-    state = st.session_state
-    with st.sidebar:
-        st.header("Input files")
-        topology = st.file_uploader("Topology", type=["tpr","gro","pdb","psf","pqr"], key="top", max_upload_size=190)
-        trajectory = st.file_uploader("Trajectory · optional", type=["xtc","trr","dcd","pdb","gro"], key="traj", max_upload_size=190)
-        st.caption("190 MiB per file. A split ligand is made whole automatically.")
-        dark = st.toggle("Dark canvas", value=False)
-        st.divider()
-
     st.html("""<style>
     .block-container{padding-top:3.6rem;max-width:1360px}
     [data-testid=stSidebarUserContent]{padding-top:2rem}
@@ -76,6 +67,25 @@ if __name__ == "__main__":
     [data-testid=stSidebar] h2{font-size:1.24rem}
     .stButton button,.stDownloadButton button{border-radius:8px}
     </style>""")
+    user = auth.current_user()
+    if not user:
+        home.render()
+        st.stop()
+
+    state = st.session_state
+    with st.sidebar:
+        st.caption(f"Signed in as {user}")
+        if st.button("Sign out", key="sign_out", width="stretch"):
+            auth.log_out()
+            st.rerun()
+        st.divider()
+        st.header("Input files")
+        topology = st.file_uploader("Topology", type=["tpr","gro","pdb","psf","pqr"], key="top", max_upload_size=190)
+        trajectory = st.file_uploader("Trajectory · optional", type=["xtc","trr","dcd","pdb","gro"], key="traj", max_upload_size=190)
+        st.caption("190 MiB per file. A split ligand is made whole automatically.")
+        dark = st.toggle("Dark canvas", value=False)
+        st.divider()
+
     st.title("Ligand interaction map")
     demo = topology is None and trajectory is None
     if demo:
