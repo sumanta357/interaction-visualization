@@ -266,7 +266,7 @@ def structure(result, window=None):
             page = st.selectbox("Print panel (up to 14 contacts each)",range(1,pages+1))
             links = links[(page-1)*14:page*14]
             base += f"-panel-{page}"
-        svg = print_svg(result, pocket_figure(result, mode, size, details), links)
+        svg = print_svg(result, pocket_figure(result, mode, size, details), links, occupancy[0])
         st.image(svg,width="stretch")
         a,b,c=st.columns(3)
         b.download_button("Vector SVG",svg.encode(),base+".svg","image/svg+xml",width="stretch",on_click="ignore")
