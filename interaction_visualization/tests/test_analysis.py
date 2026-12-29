@@ -157,6 +157,38 @@ def test_pocket_view_options_and_pymol_export(demo_result):
     assert "color orange" in pymol_script(result)
 
 
+def test_pocket_occupancy_and_hidden_hydrogens(demo_result):
+    from dataclasses import replace
+    from views import contact_occupancy, pocket_figure
+
+    _, result = demo_result
+    contacts, sites = contact_occupancy(result.interactions, 1)
+    assert contacts[("PHE 288 (A)", "Hydrogen bond", "O24", "N")] == 1.0 and sites["O24"] == 1.0
+
+    # Frame 0 has every contact; frame 1 drops O24, so O24 falls to 50% and the rest stay at 100%.
+    window = replace(result, interactions=pd.concat(
+        [result.interactions, result.interactions[result.interactions.ligand_atom != "O24"].assign(frame=1)],
+        ignore_index=True), frame_ids=[0, 1], frames=2)
+    fig = pocket_figure(window)
+    assert any(a.text.endswith("O24 · 4.00 Å · 50%") for a in fig.layout.scene.annotations)
+    assert any(a.text.endswith("C12 · 3.52 Å · 100%") for a in fig.layout.scene.annotations)
+    ligand = next(t for t in fig.data if t.name == "Ligand" and t.mode == "markers")
+    assert any(label.endswith("O24 (O) · 50%") for label in ligand.text)
+
+    # TPR/GRO ligand PDBs can include hydrogens; the 3D view hides them.
+    oxygen = next(line for line in result.ligand_pdb.splitlines() if line[12:16].strip() == "O24")
+    hydrogen = oxygen[:12] + " H1 " + oxygen[16:30] + f"{float(oxygen[30:38]) + 1.0:8.3f}" + oxygen[38:76] + " H"
+
+    def with_h(pdb):
+        lines = pdb.splitlines()
+        end = next(i for i, line in enumerate(lines) if line.startswith("END"))
+        return "\n".join(lines[:end] + [hydrogen] + lines[end:])
+
+    fig = pocket_figure(replace(result, ligand_pdb=with_h(result.ligand_pdb), snapshot=with_h(result.snapshot)))
+    ligand = next(t for t in fig.data if t.name == "Ligand" and t.mode == "markers")
+    assert len(ligand.x) == 28 and all("(H)" not in label for label in ligand.text)
+
+
 def test_xtc_trajectory_and_occupancy(tmp_path):
     import MDAnalysis as mda
 
