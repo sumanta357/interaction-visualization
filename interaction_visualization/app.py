@@ -11,7 +11,7 @@ if __name__ == "__main__":
                           save_result)
     from diagram import TYPE_COLORS, interaction_diagram
     from session import demo_trajectory, filter_contacts, fingerprint, inputs, run
-    import auth, home, views, trajectory as graphs
+    import home, views, trajectory as graphs
 
     DEMO = Path(__file__).resolve().parent / "demo" / "1EVE_donepezil.pdb"
     DEMO_TRAJ = Path(gettempdir()) / "1EVE_donepezil_12frames.pdb"
@@ -67,16 +67,14 @@ if __name__ == "__main__":
     [data-testid=stSidebar] h2{font-size:1.24rem}
     .stButton button,.stDownloadButton button{border-radius:8px}
     </style>""")
-    user = auth.current_user()
-    if not user:
+    state = st.session_state
+    if state.get("page", "home") == "home":
         home.render()
         st.stop()
 
-    state = st.session_state
     with st.sidebar:
-        st.caption(f"Signed in as {user}")
-        if st.button("Sign out", key="sign_out", width="stretch"):
-            auth.log_out()
+        if st.button("← Home", key="go_home", width="stretch"):
+            state.page = "home"
             st.rerun()
         st.divider()
         st.header("Input files")

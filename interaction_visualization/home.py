@@ -1,23 +1,21 @@
-"""Home page: animated hero and Supabase login / account creation."""
+"""Home page: animated hero, feature cards, and a short guide."""
 import streamlit as st
-
-import auth
 
 # st.html strips SVG tags, so the hero art is plain HTML + CSS.
 STYLE = """<style>
-.ca-hero,.ca-feats{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
-.ca-hero{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:28px;align-items:center;padding:46px 48px 42px;border-radius:26px;color:#eaf6f7;background:radial-gradient(120% 140% at 0% 0%,#123f52 0%,#0b2738 46%,#071925 100%);box-shadow:0 26px 60px -30px rgba(4,28,42,.7)}
+.ca-hero,.ca-feats,.ca-guide{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+.ca-hero{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:28px;align-items:center;padding:52px 52px 48px;border-radius:28px;color:#eaf6f7;border:1px solid rgba(140,226,213,.16);background:radial-gradient(120% 140% at 0% 0%,#14465a 0%,#0b2738 46%,#071925 100%);box-shadow:0 34px 70px -34px rgba(4,28,42,.75),inset 0 1px 0 rgba(255,255,255,.06)}
 .ca-hero::before{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);background-size:36px 36px;-webkit-mask-image:radial-gradient(85% 95% at 72% 45%,#000 0%,transparent 74%);mask-image:radial-gradient(85% 95% at 72% 45%,#000 0%,transparent 74%)}
 .ca-hero::after{content:"";position:absolute;z-index:-1;pointer-events:none;width:470px;height:470px;right:-130px;top:-190px;border-radius:50%;background:radial-gradient(circle,rgba(67,202,187,.34),transparent 66%);animation:ca-drift 12s ease-in-out infinite}
 .ca-badge{display:inline-flex;align-items:center;gap:8px;font-size:.76rem;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:#8ce2d5;border:1px solid rgba(140,226,213,.35);background:rgba(140,226,213,.08);padding:6px 12px;border-radius:999px;animation:ca-rise .7s cubic-bezier(.2,.7,.2,1) both}
 .ca-badge i{width:7px;height:7px;border-radius:50%;background:#43cabb;animation:ca-ping 2.2s ease-out infinite}
-.ca-hero h1{margin:18px 0 14px;font-size:clamp(2rem,3.3vw,3.05rem);line-height:1.05;letter-spacing:-.04em;font-weight:700;color:#f4fbfc;animation:ca-rise .8s .08s cubic-bezier(.2,.7,.2,1) both}
+.ca-hero h1{margin:20px 0 16px;font-size:clamp(2rem,3.3vw,3.15rem);line-height:1.04;letter-spacing:-.045em;font-weight:700;color:#f4fbfc;animation:ca-rise .8s .08s cubic-bezier(.2,.7,.2,1) both}
 .ca-hero h1 span{background:linear-gradient(90deg,#8ce2d5,#f0c75e,#8ce2d5);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:ca-shift 6s ease-in-out infinite alternate}
-.ca-hero p{margin:0;font-size:1.02rem;line-height:1.6;color:#b9d3db;max-width:48ch;animation:ca-rise .8s .16s cubic-bezier(.2,.7,.2,1) both}
-.ca-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;animation:ca-rise .8s .24s cubic-bezier(.2,.7,.2,1) both}
-.ca-chip{font-size:.8rem;padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);color:#d6e9ee}
+.ca-hero p{margin:0;font-size:1.04rem;line-height:1.62;color:#b9d3db;max-width:48ch;animation:ca-rise .8s .16s cubic-bezier(.2,.7,.2,1) both}
+.ca-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px;animation:ca-rise .8s .24s cubic-bezier(.2,.7,.2,1) both}
+.ca-chip{font-size:.8rem;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13);color:#d6e9ee}
 .ca-art{display:flex;justify-content:center;animation:ca-rise .9s .18s cubic-bezier(.2,.7,.2,1) both}
-.ca-stage{position:relative;width:100%;max-width:420px;aspect-ratio:420/360;margin:0 auto;animation:ca-float 7s ease-in-out infinite}
+.ca-stage{position:relative;width:100%;max-width:430px;aspect-ratio:420/360;margin:0 auto;animation:ca-float 7s ease-in-out infinite}
 .ca-glow{position:absolute;left:50%;top:50%;width:84%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(67,202,187,.26),rgba(67,202,187,0) 62%);pointer-events:none}
 .ca-orbit{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;animation:ca-spin 34s linear infinite}
 .ca-o2{animation:ca-spin 22s linear infinite reverse}
@@ -62,7 +60,7 @@ STYLE = """<style>
 .ca-n2 .ca-tag{left:0;top:-32px;transform:translateX(-50%)}
 .ca-n3 .ca-tag{left:0;top:22px;transform:translateX(-50%)}
 .ca-n4 .ca-tag{left:0;top:22px;transform:translateX(-50%)}
-.ca-float{position:absolute;top:3%;right:0;animation:ca-float 5.5s 1.1s ease-in-out infinite}
+.ca-float{position:absolute;top:0;right:0;animation:ca-float 5.5s 1.1s ease-in-out infinite}
 .ca-pop{position:relative;padding:9px 12px 10px;border-radius:12px;background:rgba(6,28,40,.9);border:1px solid rgba(140,226,213,.4);box-shadow:0 14px 30px -16px rgba(0,0,0,.7);white-space:nowrap;animation:ca-rise .8s .5s cubic-bezier(.2,.7,.2,1) both}
 .ca-pk{display:flex;align-items:center;gap:6px;font-size:9px;font-weight:700;letter-spacing:.11em;color:#8ce2d5}
 .ca-pk i{width:7px;height:7px;border-radius:50%;background:#43cabb}
@@ -80,18 +78,32 @@ STYLE = """<style>
 @keyframes ca-ping{0%{box-shadow:0 0 0 0 rgba(67,202,187,.65)}70%{box-shadow:0 0 0 9px rgba(67,202,187,0)}100%{box-shadow:0 0 0 0 rgba(67,202,187,0)}}
 @keyframes ca-shift{to{background-position:100% 0}}
 @keyframes ca-breathe{0%,100%{transform:scale(.92);opacity:.5}50%{transform:scale(1.08);opacity:1}}
-.ca-kicker{font-size:.76rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;opacity:.62;margin:8px 0 12px;animation:ca-rise .7s both}
-.ca-feats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.ca-feat{border:1px solid rgba(128,160,170,.28);border-radius:16px;padding:16px;background:rgba(0,134,120,.05);animation:ca-rise .7s both}
+.st-key-home-cta{margin:18px 4px 6px}
+.st-key-home-cta [data-testid="stCaptionContainer"] p{opacity:.72}
+.ca-kicker{display:flex;align-items:center;gap:10px;font-size:.76rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;opacity:.66;margin:34px 0 14px;animation:ca-rise .7s both}
+.ca-kicker::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(128,160,170,.4),transparent)}
+.ca-feats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ca-feat{border:1px solid rgba(128,160,170,.26);border-radius:18px;padding:20px 18px;background:linear-gradient(180deg,rgba(0,134,120,.07),rgba(0,134,120,.02));animation:ca-rise .7s both;transition:transform .25s ease,border-color .25s ease,box-shadow .25s ease}
+.ca-feat:hover{transform:translateY(-3px);border-color:rgba(13,148,136,.55);box-shadow:0 18px 34px -24px rgba(6,60,56,.55)}
 .ca-feat:nth-child(1){animation-delay:.1s}.ca-feat:nth-child(2){animation-delay:.18s}.ca-feat:nth-child(3){animation-delay:.26s}.ca-feat:nth-child(4){animation-delay:.34s}
-.ca-ico{display:inline-flex;width:30px;height:30px;align-items:center;justify-content:center;border-radius:9px;background:rgba(0,134,120,.16);color:#0d9488;font-size:15px;margin-bottom:10px}
-.ca-feat b{display:block;font-size:.98rem;letter-spacing:-.01em;margin-bottom:4px}
-.ca-feat p{margin:0;font-size:.86rem;line-height:1.5;opacity:.76}
-.st-key-home-auth{border-radius:20px}
-.st-key-home-auth h3{margin-top:0;letter-spacing:-.02em}
-@media (max-width:820px){.ca-hero{grid-template-columns:1fr;padding:30px 24px}.ca-art{padding:0 4px}.ca-stage{max-width:330px}.st-key-home-grid [data-testid="stHorizontalBlock"]{flex-wrap:wrap;gap:1rem}.st-key-home-grid [data-testid="stColumn"]{flex:1 1 100%;width:100%;min-width:100%}}
-@media (max-width:640px){.ca-feats{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){.ca-hero *,.ca-feats *,.ca-kicker{animation:none !important}}
+.ca-ico{display:inline-flex;width:34px;height:34px;align-items:center;justify-content:center;border-radius:10px;background:linear-gradient(135deg,rgba(13,148,136,.22),rgba(13,148,136,.08));border:1px solid rgba(13,148,136,.28);color:#0d9488;font-size:16px;margin-bottom:12px}
+.ca-feat b{display:block;font-size:.98rem;letter-spacing:-.01em;margin-bottom:5px}
+.ca-feat p{margin:0;font-size:.86rem;line-height:1.55;opacity:.76}
+.ca-guide .ca-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;counter-reset:ca-step}
+.ca-step{position:relative;border:1px solid rgba(128,160,170,.24);border-radius:18px;padding:20px 18px 18px;background:rgba(128,160,170,.05);animation:ca-rise .7s both;transition:transform .25s ease,border-color .25s ease}
+.ca-step:hover{transform:translateY(-3px);border-color:rgba(13,148,136,.5)}
+.ca-step:nth-child(1){animation-delay:.08s}.ca-step:nth-child(2){animation-delay:.16s}.ca-step:nth-child(3){animation-delay:.24s}.ca-step:nth-child(4){animation-delay:.32s}
+.ca-num{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:24px;padding:0 8px;border-radius:999px;font-size:.74rem;font-weight:700;letter-spacing:.06em;color:#8ce2d5;background:linear-gradient(135deg,#123f52,#0b2738);border:1px solid rgba(140,226,213,.35);margin-bottom:12px}
+.ca-step b{display:block;font-size:.98rem;letter-spacing:-.01em;margin-bottom:5px}
+.ca-step p{margin:0;font-size:.86rem;line-height:1.55;opacity:.76}
+.ca-step em{font-style:normal;font-weight:600;opacity:.95}
+.ca-note{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:14px 16px;border-radius:14px;border:1px solid rgba(13,148,136,.28);background:rgba(13,148,136,.07);font-size:.86rem;line-height:1.55;animation:ca-rise .7s .3s both}
+.ca-note i{flex:none;width:8px;height:8px;margin-top:7px;border-radius:50%;background:#0d9488;box-shadow:0 0 0 4px rgba(13,148,136,.18)}
+.ca-note b{font-weight:650}
+@media (max-width:1100px){.ca-feats,.ca-guide .ca-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:820px){.ca-hero{grid-template-columns:1fr;padding:32px 26px 30px;gap:18px}.ca-art{padding:0 4px}.ca-stage{max-width:320px}.ca-float{display:none}}
+@media (max-width:640px){.ca-hero{padding:26px 20px 26px;border-radius:22px}.ca-hero h1{font-size:1.9rem}.ca-hero p{font-size:.97rem}.ca-chips{margin-top:18px}.ca-stage{max-width:270px}.ca-pop{padding:7px 9px 8px}.ca-pop b{font-size:11px}.ca-feats,.ca-guide .ca-steps{grid-template-columns:1fr}.ca-kicker{margin-top:26px}.st-key-home-cta{margin:14px 0 2px}}
+@media (prefers-reduced-motion:reduce){.ca-hero *,.ca-feats *,.ca-guide *{animation:none !important;transition:none !important}}
 </style>"""
 
 HERO = """<div class="ca-hero">
@@ -131,80 +143,25 @@ FEATURES = """<div class="ca-kicker">One run, four views</div>
 <div class="ca-feat"><span class="ca-ico">↧</span><b>Ready exports</b><p>SVG, PNG, PDF, CSV and JSON. The bundled 1EVE demo opens with no upload.</p></div>
 </div>"""
 
-SETUP = """SUPABASE_URL = "https://your-project.supabase.co"
-SUPABASE_ANON_KEY = "your anon / publishable key\""""
-
-
-def _submit_login(email, password):
-    email = email.strip().lower()
-    if not email or "@" not in email:
-        st.error("Enter a valid email address.")
-    elif not password:
-        st.error("Enter your password.")
-    else:
-        try:
-            session = auth.log_in(email, password)
-        except auth.AuthError as exc:
-            st.error(str(exc))
-        else:
-            st.session_state.auth = session
-            st.rerun()
-
-
-def _submit_signup(email, password, confirm):
-    email = email.strip().lower()
-    if not email or "@" not in email:
-        st.error("Enter a valid email address.")
-    elif len(password) < 8:
-        st.error("Use a password with at least 8 characters.")
-    elif password != confirm:
-        st.error("The two passwords do not match.")
-    else:
-        try:
-            session = auth.sign_up(email, password)
-        except auth.AuthError as exc:
-            st.error(str(exc))
-        else:
-            if session:
-                st.session_state.auth = session
-                st.rerun()
-            else:
-                st.success("Account created. Open the link in your email to confirm it, then log in here.")
+GUIDE = """<div class="ca-guide">
+<div class="ca-kicker">How to use it</div>
+<div class="ca-steps">
+<div class="ca-step"><span class="ca-num">01</span><b>Open the explorer</b><p>Click <em>Open the contact explorer</em>. The 1EVE demo loads by itself, so you can look around at once.</p></div>
+<div class="ca-step"><span class="ca-num">02</span><b>Add your files</b><p>For your own system, open the sidebar and upload a topology and, if you have one, a trajectory. Pick the ligand residue.</p></div>
+<div class="ca-step"><span class="ca-num">03</span><b>Analyse and explore</b><p>Choose the frames and click <em>Analyse</em>. Switch between the 2D map, heatmap, 3D pocket and timeline. Filter by type, residue, occupancy or distance.</p></div>
+<div class="ca-step"><span class="ca-num">04</span><b>Save your results</b><p>Download the figure as SVG, PNG or PDF. Save tables as CSV, the full run as JSON, or the 3D pocket as a PyMOL scene.</p></div>
+</div>
+<div class="ca-note"><i></i><span><b>No account needed.</b> Your files stay in a temporary folder and are removed after the run. Use the <em>Home</em> button in the sidebar to come back to this page.</span></div>
+</div>"""
 
 
 def render():
     st.html(STYLE)
     st.html(HERO)
-    with st.container(key="home-grid"):
-        left, right = st.columns([1.2, 0.9], gap="large")
-        with left:
-            st.html(FEATURES)
-        with right:
-            with st.container(border=True, key="home-auth"):
-                if not auth.enabled():
-                    st.subheader("Sign-in is not set up")
-                    st.caption("Add these secrets to the app, then reload the page. In Streamlit Cloud: "
-                               "App settings → Secrets. Use the anon (publishable) key, not the service_role key.")
-                    st.code(SETUP, language="toml")
-                    return
-                st.subheader("Open the contact explorer")
-                st.caption("Log in to your account, or create one with your email.")
-                login, signup = st.tabs(["Log in", "Create account"])
-                with login:
-                    with st.form("login_form", border=False):
-                        email = st.text_input("Email", key="login_email", placeholder="you@example.com",
-                                              autocomplete="email")
-                        password = st.text_input("Password", type="password", key="login_password",
-                                                 autocomplete="current-password")
-                        if st.form_submit_button("Log in", key="login_submit", type="primary", width="stretch"):
-                            _submit_login(email, password)
-                with signup:
-                    with st.form("signup_form", border=False):
-                        email = st.text_input("Email", key="signup_email", placeholder="you@example.com",
-                                              autocomplete="email")
-                        password = st.text_input("Password", type="password", key="signup_password",
-                                                 autocomplete="new-password", help="At least 8 characters.")
-                        confirm = st.text_input("Confirm password", type="password", key="signup_confirm",
-                                                autocomplete="new-password")
-                        if st.form_submit_button("Create account", key="signup_submit", width="stretch"):
-                            _submit_signup(email, password, confirm)
+    with st.container(key="home-cta"):
+        if st.button("Open the contact explorer  →", key="open_tool", type="primary"):
+            st.session_state.page = "explorer"
+            st.rerun()
+        st.caption("No account needed. The bundled 1EVE demo opens on first load.")
+    st.html(FEATURES)
+    st.html(GUIDE)

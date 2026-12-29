@@ -1,19 +1,8 @@
 # Interaction Visualization
 
-## Home page and accounts
+## Home page
 
-The app opens on a home page with an animated hero, a login form and an account creation form. Accounts and passwords are handled by [Supabase Auth](https://supabase.com/auth); the app calls Supabase's Auth REST API. You must log in before the contact explorer opens, and **Sign out** is at the top of the sidebar.
-
-Set the Supabase project URL and the **anon / publishable** key (never the `service_role` key) as Streamlit secrets or environment variables:
-
-```toml
-SUPABASE_URL = "https://your-project.supabase.co"
-SUPABASE_ANON_KEY = "your anon key"
-```
-
-In Streamlit Community Cloud, add them under **App settings → Secrets**. For a local run, put the same lines in `.streamlit/secrets.toml` or export them in your shell. Without these values the home page shows a setup note and keeps the tool closed.
-
-On Supabase, enable the Email provider (Authentication → Providers). If **Confirm email** is on, a new account must open the link in the confirmation email before the first login. The link returns to the project's Site URL; set that to the app URL. Sign-up passwords need at least 8 characters in this app.
+The app opens on a home page. It has an animated hero, four feature cards and a short **How to use** guide. No account or login is needed. Click **Open the contact explorer** to open the tool, and click **← Home** at the top of the sidebar to come back.
 
 ## Explore a trajectory
 
@@ -61,12 +50,13 @@ Use those two proxy flags only on a trusted local preview. Do not expose that se
 
 ## Use
 
-1. Open the input sidebar if it is collapsed.
-2. Upload a topology (`.tpr`, `.gro`, `.pdb`, `.psf`, `.pqr`) and optionally a trajectory (`.xtc`, `.trr`, `.dcd`, `.pdb`, `.gro`).
-3. Pick the ligand residue. Candidates are all non-protein, non-water residues, sorted by heavy-atom count.
-4. Pick a frame stride (in frames, or in ps when the trajectory has a time step) and a maximum number of frames.
-5. Click **Analyse**. Filter by type, residue, minimum pair occupancy (10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
-6. Use **Save result (JSON)** to download a finished run.
+1. Click **Open the contact explorer** on the home page.
+2. Open the input sidebar if it is collapsed.
+3. Upload a topology (`.tpr`, `.gro`, `.pdb`, `.psf`, `.pqr`) and optionally a trajectory (`.xtc`, `.trr`, `.dcd`, `.pdb`, `.gro`).
+4. Pick the ligand residue. Candidates are all non-protein, non-water residues, sorted by heavy-atom count.
+5. Pick a frame stride (in frames, or in ps when the trajectory has a time step) and a maximum number of frames.
+6. Click **Analyse**. Filter by type, residue, minimum pair occupancy (10% to 100%) or distance. Use the diagram, heatmap, 3D pocket and frame timeline. Export diagrams as SVG, PNG or PDF and tables as CSV.
+7. Use **Save result (JSON)** to download a finished run.
 
 Occupancy is shown to one decimal place in the diagram, heatmap and tables. The minimum occupancy filter compares this same value, so a contact shown as 50% passes "≥ 50%". The **Contact summary** table also gives the longest run of consecutive analysed frames, the number of separate runs, and the first and last frame with each contact.
 
@@ -107,9 +97,8 @@ All rows and tables are built from PLIP's Python API (`plip.structure.preparatio
 
 | File | Purpose |
 | --- | --- |
-| `app.py` | Streamlit app: login gate, uploads, ligand/frame controls, heat diagram and tables |
-| `home.py` | Home page: animated hero, feature cards, login and account creation forms |
-| `auth.py` | Supabase Auth calls: sign up, log in, token refresh, sign out |
+| `app.py` | Streamlit app: home page switch, uploads, ligand/frame controls, heat diagram and tables |
+| `home.py` | Home page: animated hero, feature cards, how-to guide |
 | `analysis.py` | Trajectory reading, per-frame PDB export, PLIP calls and matrices |
 | `diagram.py` | PoseView-style 2D SVG interaction diagram with MD heat overlay (RDKit + OpenBabel) |
 | `demo/1EVE_donepezil.pdb` | One-frame 1EVE protein chain A + donepezil (E20 2001) demo, from RCSB PDB. The app builds the 12-frame demo trajectory from it at run time by shifting the ligand along x (0, +5 or +8 Å) |
@@ -163,4 +152,4 @@ The tests use the bundled single-frame demo and a two-frame XTC made from it in 
 
 The bundled reference uses [RCSB PDB 1EVE](https://www.rcsb.org/structure/1EVE) protein ATOM records and E20 HETATM records, keeping blank or A alternate locations. Waters and other hetero residues are omitted to match the nine-contact test fixture. Uploads retain nearby waters for water-bridge detection.
 
-Use Python 3.12 on Streamlit Community Cloud with entry point `interaction_visualization/app.py`. Linux dependencies are listed in `packages.txt`. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the app secrets for the login page. Each upload is limited to 190 MiB. Analysis runs in a separate process. Only the bundled demo is cached across sessions. Each run uses temporary copies of uploaded files. Large jobs can exceed free hosting memory.
+Use Python 3.12 on Streamlit Community Cloud with entry point `interaction_visualization/app.py`. Linux dependencies are listed in `packages.txt`. No app secrets are needed. Each upload is limited to 190 MiB. Analysis runs in a separate process. Only the bundled demo is cached across sessions. Each run uses temporary copies of uploaded files. Large jobs can exceed free hosting memory.

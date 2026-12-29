@@ -1,6 +1,5 @@
 from io import BytesIO
 from pathlib import Path
-from time import time
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -24,9 +23,10 @@ def test_upload_identity_and_cleanup():
 
 def test_demo_dashboard():
     ui = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=300)
-    ui.session_state["auth"] = {"email": "demo@example.com", "access_token": "token",
-                                "refresh_token": "refresh", "expires_at": time() + 3600}
     ui.run()
+    assert not ui.exception and not ui.error
+    assert not ui.metric  # the home page shows first
+    ui.button(key="open_tool").click().run()
     assert not ui.exception and not ui.error and not ui.warning
     assert [m.value for m in ui.metric][:3] == ["12","13","123"]
     ui.select_slider(key="frame_window").set_value((0,2)).run()
@@ -65,3 +65,5 @@ def test_demo_dashboard():
     assert ui.metric[2].value == "9"
     ui.file_uploader[0].set_value(("same.pdb", b"invalid", "chemical/x-pdb")).run()
     assert not ui.metric and ui.error and not ui.exception
+    ui.button(key="go_home").click().run()
+    assert not ui.exception and ui.button(key="open_tool")
