@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.spatial import cKDTree
 
-from diagram import TYPE_COLORS
+from diagram import TYPE_COLORS, percent
 
 ELEMENT_COLORS = {"C": "#8a99a6", "N": "#3b5bdb", "O": "#e03131", "S": "#e6b800", "P": "#f76707",
                   "F": "#37b24d", "CL": "#2f9e44", "BR": "#a61e4d", "I": "#7048e8", "H": "#ced4da"}
@@ -55,29 +55,47 @@ def element_legend(result):
     for line in result.ligand_pdb.splitlines():
         if line.startswith(("ATOM", "HETATM")):
             element = (line[76:78].strip() or line[12:16].strip().lstrip("0123456789")[:1]).upper()
-            if element and element not in elements:
+            if element and element not in ("H", "D") and element not in elements:
                 elements.append(element)
     return " &nbsp; ".join(f'<span style="color:{ELEMENT_COLORS.get(e, DEFAULT_ELEMENT)}">●</span> {escape(e)}'
                            for e in elements)
 
 
+def contact_occupancy(interactions, frames):
+    """Fraction of selected frames for each contact and for each ligand atom."""
+    contacts, sites = {}, {}
+    if frames and not interactions.empty:
+        for key, rows in interactions.groupby(["residue", "type", "ligand_atom", "residue_atom"]):
+            contacts[key] = rows.frame.nunique() / frames
+        split = interactions.assign(atom=interactions.ligand_atom.str.split(",")).explode("atom")
+        for atom, rows in split.groupby("atom"):
+            sites[atom] = rows.frame.nunique() / frames
+    return contacts, sites
+
+
 def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=True,
-                  protein_style="Ball and stick", ligand_colors="Single color", background="White"):
+                  protein_style="Ball and stick", ligand_colors="Single color", background="White", occupancy=None):
     import MDAnalysis as mda
     from analysis import _element, _res_label
     u = mda.Universe(io.StringIO(result.snapshot), format="PDB")
     # Snapshot writer places protein first, then the ligand, then nearby waters.
     start = len(u.select_atoms("protein"))
     n = sum(line.startswith(("ATOM  ", "HETATM")) for line in result.ligand_pdb.splitlines())
-    lig = u.atoms[start:start+n]
-    protein = u.atoms[:start]
+
+    def heavy(atoms):
+        # TPR/GRO inputs carry hydrogens; hide them so H-H pairs and H atoms do not clutter the pocket.
+        return atoms[np.array([_element(a) not in {"H", "D"} for a in atoms])]
+
+    lig = heavy(u.atoms[start:start+n])
+    protein = heavy(u.atoms[:start])
     nearest = cKDTree(lig.positions).query(protein.positions)[0]
-    pocket = protein[nearest <= 6].residues.atoms
+    pocket = heavy(protein[nearest <= 6].residues.atoms)
     fig = go.Figure()
     frame = result.interactions[result.interactions.frame == result.frame_ids[0]]
     contacts = set(frame.residue)
     active, annotations = [], []
     from pocket_export import contact_rows, COLORS
+    contact_pct, site_pct = occupancy or contact_occupancy(result.interactions, result.frames)
     links = contact_rows(result)
     displayed = set()
     for row, path, site in links:
@@ -85,18 +103,20 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
         color = COLORS[kind]
         x,y,z = path.T
         distance = f"{row.distance_A:.2f} Å" + (" to water" if kind=="Water bridge" else "")
+        pct = contact_pct.get((row.residue, kind, row.ligand_atom, row.residue_atom))
+        share = f" · {percent(pct)}" if pct is not None else ""
         tip = escape(f"{row.ligand_atom} ↔ {row.residue} · {row.residue_atom}")
         fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="lines+markers",
             name=kind,legendgroup=kind,showlegend=kind not in displayed,
             line=dict(color=color,width=6,dash="dash"),
             marker=dict(size=4,color=color, line=dict(width=1,color="white")),
-            hovertemplate=f"{tip}<br>{kind} · {distance}<extra></extra>"))
+            hovertemplate=f"{tip}<br>{kind} · {distance}{share}<extra></extra>"))
         displayed.add(kind)
         if details:
             pos = path[:2].mean(axis=0)
             annotations.append(dict(x=float(pos[0]),y=float(pos[1]),z=float(pos[2]),
                 text=(f"<b>{escape(row.residue)}</b><br>" if label_mode!="Hidden" else "")
-                     + f"{escape(site)} · {distance}",
+                     + f"{escape(site)} · {distance}{share}",
                 showarrow=True,arrowhead=0,arrowwidth=1.4,arrowcolor=color,
                 ax=90,ay=0,bgcolor="#ffffff",borderpad=3,bordercolor=color,
                 font=dict(size=size_px,color="#132f44")))
@@ -172,7 +192,8 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
                 fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", legendgroup=name,
                               line=dict(color=color, width=7), showlegend=False, hoverinfo="skip"))
                 colors = color
-            labels = [f"{a.resname} {a.resid} {a.chainID} · {a.name} ({_element(a)})" for a in group]
+            labels = [f"{a.resname} {a.resid} {a.chainID} · {a.name} ({_element(a)})"
+                      + (f" · {percent(site_pct[a.name])}" if a.name in site_pct else "") for a in group]
             x, y, z = xyz.T
             fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="markers", name=name, legendgroup=name,
                           marker=dict(size=7, color=colors, line=dict(width=1, color="#000000" if dark else "white")),
@@ -201,7 +222,9 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
     return fig
 
 
-def structure(result):
+def structure(result, window=None):
+    window = result if window is None else window
+    occupancy = contact_occupancy(window.interactions, window.frames)
     a,b = st.columns([2,1])
     mode = a.selectbox("Residue labels",["Contacting residues","Whole pocket","Hidden"], key="pocket_labels")
     size = b.slider("Residue label size",10,20,13, key="pocket_label_size")
@@ -212,12 +235,13 @@ def structure(result):
     details = st.toggle("Ligand atom names and distances", value=True)
     from pocket_export import contact_rows, print_svg, png_bytes, pymol_script
     links = contact_rows(result)
-    st.caption(f"Frame {result.frame_ids[0]} · {len(links)} matching interactions · Drag to rotate. Dashed lines are PLIP contacts.")
+    st.caption(f"Frame {result.frame_ids[0]} · {len(links)} matching interactions · Drag to rotate. Dashed lines are PLIP contacts. "
+               f"Percentages use the {window.frames} selected frame{'s' if window.frames != 1 else ''}.")
     if ligand_colors == "By atom (element)":
         st.html(element_legend(result))
     if not links:
         st.info("No matching contacts in the first selected frame. Adjust the filters or choose a new start frame.")
-    fig = pocket_figure(result,mode,size,details,protein_style,ligand_colors,background)
+    fig = pocket_figure(result,mode,size,details,protein_style,ligand_colors,background,occupancy)
     st.plotly_chart(fig, width="stretch",key="pocket_plot",
                     config={"toImageButtonOptions":{"format":"png","width":1500,"height":1200,"scale":3,"filename":"binding-pocket"}})
     pdb_base = f"pocket-frame-{result.frame_ids[0]}"

@@ -201,9 +201,10 @@ if __name__ == "__main__":
             first = df[df.frame==anchor]
             cols = ["type","residue","residue_atom","ligand_atom","distance_A"]
             keep = pd.MultiIndex.from_frame(snap.interactions[cols]).isin(pd.MultiIndex.from_frame(first[cols]))
-            views.structure(replace(snap,interactions=snap.interactions[keep]))
+            pocket = replace(snap,interactions=snap.interactions[keep])
         else:
-            views.structure(result)
+            pocket = result
+        views.structure(pocket, result)
     elif mode == "Timeline":
         graphs.plot(result,mode)
     elif df.empty:
@@ -256,4 +257,3 @@ if __name__ == "__main__":
     d1.download_button("Download table CSV",rows.to_csv(index=False),table.lower().replace(" ","_")+".csv","text/csv")
     d2.download_button("Save full analysis (JSON)",save_result(raw, info, params),"contact_result.json","application/json")
     st.caption(f"PLIP 3.0.2 · {CUTOFF_A:g} Å binding-site cutoff · Water bridges report ligand–water distance.")
-
