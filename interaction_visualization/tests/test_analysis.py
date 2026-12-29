@@ -172,6 +172,12 @@ def test_pocket_occupancy_and_hidden_hydrogens(demo_result):
     fig = pocket_figure(window)
     assert any(a.text.endswith("O24 · 4.00 Å · 50%") for a in fig.layout.scene.annotations)
     assert any(a.text.endswith("C12 · 3.52 Å · 100%") for a in fig.layout.scene.annotations)
+
+    # The static print figure shows the same percentages in its callouts.
+    from pocket_export import contact_rows, print_svg
+    window_pct, _ = contact_occupancy(window.interactions, 2)
+    svg = print_svg(window, pocket_figure(window, details=False), contact_rows(window), window_pct)
+    assert "O24  →  N  ·  50%" in svg and svg.count("·  100%") == 8
     ligand = next(t for t in fig.data if t.name == "Ligand" and t.mode == "markers")
     assert any(label.endswith("O24 (O) · 50%") for label in ligand.text)
 
