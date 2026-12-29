@@ -3,7 +3,7 @@ from html import escape
 import io
 import math
 import numpy as np
-from diagram import TYPE_COLORS
+from diagram import TYPE_COLORS, percent
 
 COLORS = {**TYPE_COLORS, "Hydrophobic":"#008368", "Pi-stacking":"#cb5205",
           "Pi-cation":"#853ec7", "Hydrogen bond":"#135de0"}
@@ -31,7 +31,7 @@ def png_bytes(svg):
         return output.getvalue()
 
 
-def print_svg(result, fig, links):
+def print_svg(result, fig, links, contact_pct=None):
     """Depth-sorted ball and stick drawing, with contact callouts outside the model."""
     traces = [t for t in fig.data if t.legendgroup in ("Contacts","Ligand")]
     def xyz(t):
@@ -106,6 +106,9 @@ def print_svg(result, fig, links):
             text(x+204,y-18,f"{row.distance_A:.2f} Å",15,color,True,"end")
             text(x+10,y+5,row.type+(" (water leg)" if row.type=="Water bridge" else ""),14,color,True)
             label = site+"  →  "+row.residue_atom.replace(",", " ")
+            pct = (contact_pct or {}).get((row.residue, row.type, row.ligand_atom, row.residue_atom))
+            if pct is not None:
+                label += "  ·  "+percent(pct)
             text(x+10,y+26,label,min(14,288/max(len(label),1)))
     svg.append(line((30,698),(1170,698),"#b4c9d2",1))
     text(30,727,"Ligand site → protein atom(s)    ·    Dashed lines show PLIP contacts. Distances use 3D coordinates.",15,bold=True)
