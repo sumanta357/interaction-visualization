@@ -157,6 +157,27 @@ def test_pocket_view_options_and_pymol_export(demo_result):
     assert "color orange" in pymol_script(result)
 
 
+def test_pocket_window_contacts(demo_result):
+    from dataclasses import replace
+    from pocket_export import contact_rows
+    from views import contact_occupancy, pocket_figure
+
+    _, result = demo_result
+    # Frame 1 adds a contact that frame 0 does not have.
+    extra = result.interactions.iloc[[0]].assign(frame=1, residue="GLY 999 (Z)", residue_atom="CA")
+    extra.index = [len(result.interactions)]
+    paths = dict(result.contact_paths)
+    paths[extra.index[0]] = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    window = replace(result, interactions=pd.concat([result.interactions, extra]), frames=2,
+                     frame_ids=[0, 1], contact_paths=paths)
+    links = contact_rows(window)
+    assert len(links) == len(result.interactions) + 1
+    pct = contact_occupancy(window.interactions, 2)[0]
+    fig = pocket_figure(window, occupancy=contact_occupancy(window.interactions, window.frames))
+    assert any("GLY 999 (Z)" in a.text and "50%" in a.text for a in fig.layout.scene.annotations)
+    assert pct[("GLY 999 (Z)", extra.iloc[0].type, extra.iloc[0].ligand_atom, "CA")] == 0.5
+
+
 def test_pocket_occupancy_and_hidden_hydrogens(demo_result):
     from dataclasses import replace
     from views import contact_occupancy, pocket_figure

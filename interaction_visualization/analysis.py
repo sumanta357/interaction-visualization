@@ -153,10 +153,11 @@ def analyze(
         frame_times.append(stamp)
         frame_ids.append(frame_no)
         if index == 0:
-            # Saved once for the 2D diagram and the 3D view: only frame 0 is drawn.
-            contact_paths = {i: row["path"] for i, row in enumerate(rows)}
             ligand_pdb = ligand_pdb_i
             snapshot = snapshot_i
+        # Paths stay aligned with the interaction rows so the 3D pocket can draw any selected frame.
+        offset = len(interaction_rows)
+        contact_paths.update({offset + i: row["path"] for i, row in enumerate(rows)})
         interaction_rows.extend(rows)
         residue_rows.extend(residue_rows_i)
     frames_seen = len(frame_ids)

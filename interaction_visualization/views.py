@@ -88,15 +88,17 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
 
     lig = heavy(u.atoms[start:start+n])
     protein = heavy(u.atoms[:start])
-    nearest = cKDTree(lig.positions).query(protein.positions)[0]
-    pocket = heavy(protein[nearest <= 6].residues.atoms)
-    fig = go.Figure()
-    frame = result.interactions[result.interactions.frame == result.frame_ids[0]]
-    contacts = set(frame.residue)
-    active, annotations = [], []
     from pocket_export import contact_rows, COLORS
-    contact_pct, site_pct = occupancy or contact_occupancy(result.interactions, result.frames)
     links = contact_rows(result)
+    contacts = {row.residue for row, _, _ in links}
+    nearest = cKDTree(lig.positions).query(protein.positions)[0]
+    near = set(protein[np.array(nearest <= 6)].resindices)
+    keep = near | {r.resindex for r in protein.residues
+                   if _res_label(r.resname, r.resid, r.atoms[0].chainID.strip()) in contacts}
+    pocket = heavy(protein[np.isin(protein.resindices, list(keep))])
+    fig = go.Figure()
+    active, annotations = [], []
+    contact_pct, site_pct = occupancy or contact_occupancy(result.interactions, result.frames)
     displayed = set()
     for row, path, site in links:
         kind = row.type
@@ -235,12 +237,11 @@ def structure(result, window=None):
     details = st.toggle("Ligand atom names and distances", value=True)
     from pocket_export import contact_rows, print_svg, png_bytes, pymol_script
     links = contact_rows(result)
-    st.caption(f"Frame {result.frame_ids[0]} · {len(links)} matching interactions · Drag to rotate. Dashed lines are PLIP contacts. "
-               f"Percentages use the {window.frames} selected frame{'s' if window.frames != 1 else ''}.")
+    st.caption(f"Frame {result.frame_ids[0]} structure · {len(links)} matching interactions across {window.frames} selected frame{'s' if window.frames != 1 else ''} · Drag to rotate. Dashed lines are PLIP contacts.")
     if ligand_colors == "By atom (element)":
         st.html(element_legend(result))
     if not links:
-        st.info("No matching contacts in the first selected frame. Adjust the filters or choose a new start frame.")
+        st.info("No matching contacts in the selected window. Adjust the filters or choose a new frame window.")
     fig = pocket_figure(result,mode,size,details,protein_style,ligand_colors,background,occupancy)
     st.plotly_chart(fig, width="stretch",key="pocket_plot",
                     config={"toImageButtonOptions":{"format":"png","width":1500,"height":1200,"scale":3,"filename":"binding-pocket"}})
@@ -266,7 +267,7 @@ def structure(result, window=None):
             page = st.selectbox("Print panel (up to 14 contacts each)",range(1,pages+1))
             links = links[(page-1)*14:page*14]
             base += f"-panel-{page}"
-        svg = print_svg(result, pocket_figure(result, mode, size, details), links, occupancy[0])
+        svg = print_svg(result, pocket_figure(result, mode, size, details, occupancy=occupancy), links, occupancy[0], window.frames)
         st.image(svg,width="stretch")
         a,b,c=st.columns(3)
         b.download_button("Vector SVG",svg.encode(),base+".svg","image/svg+xml",width="stretch",on_click="ignore")

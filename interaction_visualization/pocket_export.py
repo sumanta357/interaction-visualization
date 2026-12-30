@@ -10,16 +10,20 @@ COLORS = {**TYPE_COLORS, "Hydrophobic":"#008368", "Pi-stacking":"#cb5205",
 
 
 def contact_rows(result):
-    groups, links = {}, []
+    """One link per contact in the result, using the row with its lowest distance."""
+    groups, links = {}, {}
     # Match the 2D site numbering, including groups present only in later frames.
     for row in result.interactions.itertuples():
         site = row.ligand_atom
         if "," in site:
             site = groups.setdefault(frozenset(site.split(",")), f"G{len(groups)+1}")
-        if row.frame == result.frame_ids[0]:
-            path = np.asarray(result.contact_paths[row.Index],dtype=float)
-            links.append((row,path,site))
-    return links
+        path = result.contact_paths.get(row.Index)
+        if path is None:
+            continue
+        key = (row.residue, row.type, row.ligand_atom, row.residue_atom)
+        if key not in links or row.distance_A < links[key][0].distance_A:
+            links[key] = (row, np.asarray(path, dtype=float), site)
+    return list(links.values())
 
 
 def png_bytes(svg):
@@ -31,7 +35,7 @@ def png_bytes(svg):
         return output.getvalue()
 
 
-def print_svg(result, fig, links, contact_pct=None):
+def print_svg(result, fig, links, contact_pct=None, frames=None):
     """Depth-sorted ball and stick drawing, with contact callouts outside the model."""
     traces = [t for t in fig.data if t.legendgroup in ("Contacts","Ligand")]
     def xyz(t):
@@ -63,7 +67,8 @@ def print_svg(result, fig, links, contact_pct=None):
     def line(p,q,c,width,extra=""):
         return f'<line x1="{p[0]:.2f}" y1="{p[1]:.2f}" x2="{q[0]:.2f}" y2="{q[1]:.2f}" stroke="{c}" stroke-width="{width}" stroke-linecap="round" {extra}/>'
     text(30,42,result.ligand_label+"   /   Binding pocket",26,bold=True)
-    text(30,72,f"Frame {result.frame_ids[0]}    ·    {len(links)} PLIP contacts    ·    Orthographic projection",16)
+    frames = frames or result.frames
+    text(30,72,f"Frame {result.frame_ids[0]} structure    ·    {len(links)} PLIP contacts in {frames} selected frame{'s' if frames != 1 else ''}    ·    Orthographic projection",16)
     text(1168,42,"Ligand",16,"#b64d0a",True,"end")
     text(1168,70,"Contacting residues",16,"#476a81",True,"end")
     svg.append(line((30,93),(1170,93),"#b4c9d2",1))
@@ -120,7 +125,7 @@ def print_svg(result, fig, links, contact_pct=None):
 
 
 def pymol_script(result, protein_style="Ball and stick", ligand_colors="Single color", background="White"):
-    """PyMOL script that loads the pocket PDB and draws the first-frame contacts."""
+    """PyMOL script that loads the pocket PDB and draws the selected window contacts."""
     base = f"pocket-frame-{result.frame_ids[0]}"
     chains = {line[21].strip() for line in result.ligand_pdb.splitlines() if line.startswith(("ATOM", "HETATM"))}
     ligand = f'resn "{result.ligand_resname}" and resi {result.ligand_resid}'

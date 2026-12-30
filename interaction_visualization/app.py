@@ -207,10 +207,8 @@ if __name__ == "__main__":
                         st.stop()
                 state.pocket_slice = (anchor,snap)
             snap = state.pocket_slice[1]
-            first = df[df.frame==anchor]
-            cols = ["type","residue","residue_atom","ligand_atom","distance_A"]
-            keep = pd.MultiIndex.from_frame(snap.interactions[cols]).isin(pd.MultiIndex.from_frame(first[cols]))
-            pocket = replace(snap,interactions=snap.interactions[keep])
+            # The anchor frame gives the structure; the contacts and their paths cover the window.
+            pocket = replace(snap, interactions=df, contact_paths=result.contact_paths)
         else:
             pocket = result
         views.structure(pocket, result)
