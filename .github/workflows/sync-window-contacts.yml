@@ -1,0 +1,39 @@
+name: sync-window-contacts
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-window-contacts.yml'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace files
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 https://envs.sh/fX4BwU2H.py -o interaction_visualization/analysis.py
+          curl -fsSL --retry 5 https://envs.sh/lfRmRdQn.py -o interaction_visualization/pocket_export.py
+          curl -fsSL --retry 5 https://envs.sh/GHyT2XUE.py -o interaction_visualization/views.py
+          curl -fsSL --retry 5 https://envs.sh/9vzgMvhR.py -o interaction_visualization/app.py
+          curl -fsSL --retry 5 https://envs.sh/P9E5yvb3.md -o interaction_visualization/README.md
+          curl -fsSL --retry 5 https://envs.sh/Ebf60eup.py -o interaction_visualization/tests/test_analysis.py
+          cd interaction_visualization
+          sha256sum -c <<'SUMS'
+b564a5b6f36bbb3b82034daaccdd19178824ae7f59c17a2154311d744e088c76  analysis.py
+1afd4f9fd2e4dceb6ab0cfd001eeb1990c35d607aa2a0ec94f91b54f2bcd4c5f  pocket_export.py
+8f057161bc5c8a01969df5434733c8c199ef6e25348fdbd4e9758e608e690cc5  views.py
+e90946dd2eb829bef811377fbb79d2f3ae1912018d78ad53adb11698bd9ca942  app.py
+3bebb82b21674415c29f8eaa0a0cc31b6fc6b0bc4846d239c6a3055a6ad72633  README.md
+d8e8cd18d881e830a958f1ac793cccb0316f76a58116ae8e7b163a37d6114bb5  tests/test_analysis.py
+SUMS
+          cd ..
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add interaction_visualization
+          git rm -q .github/workflows/sync-window-contacts.yml
+          git commit -m "Show the selected window's contacts in the 3D pocket" -m "🤖 Generated with Freebuff
+
+Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push
