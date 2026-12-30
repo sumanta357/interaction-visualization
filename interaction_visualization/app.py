@@ -58,14 +58,15 @@ if __name__ == "__main__":
 
 
     st.html("""<style>
-    .block-container{padding-top:3.6rem;max-width:1360px}
+    .block-container{padding-top:3.4rem;max-width:1360px}
     [data-testid=stSidebarUserContent]{padding-top:2rem}
-    h1,h2,h3{letter-spacing:-.035em}
-    [data-testid=stMetricValue]{font-variant-numeric:tabular-nums;font-weight:600}
-    [data-testid=stMetric]{border-left:3px solid #10a697;padding-left:14px}
+    h1,h2,h3{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif!important;letter-spacing:-.02em}
+    h1{font-size:2.5rem;line-height:1.08}
+    [data-testid=stMetricValue]{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-variant-numeric:tabular-nums;font-weight:600}
+    [data-testid=stMetric]{border-left:2px solid #b0492a;padding-left:14px}
     [data-testid=stMetricLabel] p{font-size:.9rem}
     [data-testid=stSidebar] h2{font-size:1.24rem}
-    .stButton button,.stDownloadButton button{border-radius:8px}
+    .stButton button,.stDownloadButton button{border-radius:6px}
     </style>""")
     state = st.session_state
     if state.get("page", "home") == "home":
