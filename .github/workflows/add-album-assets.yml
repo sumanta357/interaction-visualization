@@ -1,0 +1,36 @@
+name: Add album figures
+on:
+  push:
+    branches: [main, streamlit-dashboard]
+    paths: ['.github/workflows/add-album-assets.yml']
+permissions:
+  contents: write
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and check the figures
+        run: |
+          set -euo pipefail
+          mkdir -p interaction_visualization/assets
+          while read -r name url sum; do
+            curl -fsSL --retry 5 -o "/tmp/$name" "$url"
+            echo "$sum  /tmp/$name" | sha256sum -c -
+            mv "/tmp/$name" "interaction_visualization/assets/$name"
+          done <<'FILES'
+          1eve-pocket.png https://envs.sh/m4RtEOKX.png b5306d0d1b454ff63746d35cbfb741e828676fcd13b2888549e02c422b081ae1
+          fig-2d-diagram.png https://envs.sh/AgBkDaRa.png 31b7883d69dc03fa3ef7ff5dda699b26cf09a35091158537b9f60db814447c91
+          fig-publication.png https://envs.sh/2yqOdGFX.png 8670cdc2e08cce3758d2bc58264ca2329436266852b10606843ce066a7acac4d
+          fig-heatmap.png https://envs.sh/SVQapjtz.png 08d5c543fe7a8bcf0b4a5d9193365083c4a42fd0d9660838f3112c0b4f049488
+          fig-timeline.png https://envs.sh/cq5Yc3Jd.png 0f4064d7a7815e88ca7c5847db3c4405ad5335f2ef56f5bd5ff4699d4eacde42
+          FILES
+      - name: Commit the figures and remove this workflow
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add interaction_visualization/assets
+          git rm .github/workflows/add-album-assets.yml
+          git commit -m "Add the home page album figures"
+          git push
