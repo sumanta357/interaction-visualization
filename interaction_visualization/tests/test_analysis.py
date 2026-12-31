@@ -159,27 +159,29 @@ def test_pocket_view_options_and_pymol_export(demo_result):
 
 def test_pocket_window_contacts(demo_result):
     from dataclasses import replace
-    from pocket_export import contact_rows
+    from pocket_export import contact_rows, shown_distance
     from views import contact_occupancy, pocket_figure
 
     _, result = demo_result
     # Frame 1 adds a contact that frame 0 does not have.
-    extra = result.interactions.iloc[[0]].assign(frame=1, residue="GLY 999 (Z)", residue_atom="CA")
+    extra = result.interactions.iloc[[0]].assign(frame=1, residue="PHE 288 (A)", residue_restype="PHE",
+                                                 residue_resnr=288, residue_chain="A",
+                                                 residue_atom="CA", ligand_atom="C1", type="Hydrophobic")
     extra.index = [len(result.interactions)]
     paths = dict(result.contact_paths)
     paths[extra.index[0]] = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
     window = replace(result, interactions=pd.concat([result.interactions, extra]), frames=2,
-                     frame_ids=[0, 1], contact_paths=paths,
-                     ligand_poses={0: result.ligand_poses[0], 1: result.ligand_poses[0]})
-    # The later-frame contact is drawn on its own frame's ligand pose, with the window percentage.
+                     frame_ids=[0, 1], contact_paths=paths)
+    # The later-frame contact is drawn on the shown frame's atoms, with the window percentage.
     links = contact_rows(window)
     assert len(links) == len(result.interactions) + 1
     pct = contact_occupancy(window.interactions, 2)[0]
     fig = pocket_figure(window, occupancy=contact_occupancy(window.interactions, window.frames))
-    assert any("GLY 999 (Z)" in a.text and "50%" in a.text for a in fig.layout.scene.annotations)
-    assert any("PHE 288 (A)" in a.text and "· 50%" in a.text for a in fig.layout.scene.annotations)
-    assert any(t.text and t.text[0].startswith("Frame 1 · ") for t in fig.data if t.mode == "markers" and t.text)
-    assert pct[("GLY 999 (Z)", extra.iloc[0].type, extra.iloc[0].ligand_atom, "CA")] == 0.5
+    row, path, _ = next(l for l in links if l[0].ligand_atom == "C1" and l[0].residue_atom == "CA")
+    assert any(a.text.endswith(f"C1 · {shown_distance(path):.2f} Å · 50%") for a in fig.layout.scene.annotations)
+    assert any("PHE 288 (A)" in a.text and "O24 · 4.00 Å · 50%" in a.text for a in fig.layout.scene.annotations)
+    assert not any(t.text and t.text[0].startswith("Frame ") for t in fig.data if t.mode == "markers" and t.text)
+    assert pct[("PHE 288 (A)", extra.iloc[0].type, "C1", "CA")] == 0.5
 
 
 def test_pocket_occupancy_and_hidden_hydrogens(demo_result):
@@ -302,7 +304,6 @@ def test_save_load_result(demo_result):
     assert loaded.frames == result.frames and loaded.frame_ids == result.frame_ids
     assert loaded.ligand_label == result.ligand_label and loaded.ligand_pdb == result.ligand_pdb
     assert loaded.snapshot == result.snapshot and loaded.contact_paths == result.contact_paths
-    assert loaded.ligand_poses == result.ligand_poses
     pd.testing.assert_frame_equal(loaded.interactions, result.interactions)
     pd.testing.assert_frame_equal(loaded.residue_frames, result.residue_frames)
     pd.testing.assert_frame_equal(loaded.residue_info, result.residue_info)
@@ -339,20 +340,28 @@ def test_multi_frame_demo_occupancy_and_diagram(tmp_path):
     assert occupancy(early)[1].loc["C12","PHE 331 (A)"] == 100
     assert raster(result)[1].sum().sum() == 123
     assert time_graph(early)[1]["Interactions"].tolist() == [9,9,9]
-    # The 3D view draws every window contact on its own frame's ligand pose and the shown protein.
-    from pocket_export import contact_rows
-    from views import pocket_figure
+    # The 3D view draws every window contact on the first frame's structure, with the window percentage.
+    from pocket_export import contact_rows, shown_distance
+    from views import contact_occupancy, pocket_figure
     links = contact_rows(result)
     assert len(links) == 31
     for row, path, _ in links:
-        assert np.linalg.norm(path[-1] - path[0]) == pytest.approx(row.distance_A, abs=.006)
+        assert shown_distance(path) == pytest.approx(np.linalg.norm(path[-1] - path[0]), abs=.006)
+        if row.frame == 0:
+            assert shown_distance(path) == pytest.approx(row.distance_A, abs=.006)
     fig = pocket_figure(result)
-    labels = {a.text for a in fig.layout.scene.annotations}
-    assert len(labels) == 31 and any("PHE 288 (A)" in t and "50%" in t for t in labels)
-    assert any("GLY 328 (A)" in t and "25%" in t for t in labels)
-    poses = {t.text[0].split(" · ")[0] for t in fig.data
-             if t.mode == "markers" and t.text and t.text[0].startswith("Frame ")}
-    assert poses == {"Frame 3", "Frame 9"}
+    pct = contact_occupancy(result.interactions, result.frames)[0]
+    texts = [a.text for a in fig.layout.scene.annotations]
+    assert len(texts) == 31 and any("PHE 288 (A)" in t and "50%" in t for t in texts)
+    for row, path, site in links:
+        share = f"{pct[(row.residue, row.type, row.ligand_atom, row.residue_atom)]:.0%}"
+        assert any(t.endswith(f"{site} · {shown_distance(path):.2f} Å · {share}") for t in texts)
+    # One ligand: no pose copies, and a later-frame contact line is longer on the shown frame.
+    ligand = next(t for t in fig.data if t.name == "Ligand" and t.mode == "markers")
+    assert len(ligand.x) == 28
+    assert not any(t.text and t.text[0].startswith("Frame ") for t in fig.data if t.mode == "markers" and t.text)
+    gly = next(t for t in texts if "GLY 328 (A)" in t)
+    assert gly.endswith("O24 · 8.31 Å · 25%")
 
 
 def test_time_graph_missing_contacts_and_stride(demo_result):
