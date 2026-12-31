@@ -334,6 +334,14 @@ def test_multi_frame_demo_occupancy_and_diagram(tmp_path):
     assert occupancy(early)[1].loc["C12","PHE 331 (A)"] == 100
     assert raster(result)[1].sum().sum() == 123
     assert time_graph(early)[1]["Interactions"].tolist() == [9,9,9]
+    # Window contacts from the shifted poses are drawn on the first-frame ligand and protein atoms.
+    from pocket_export import contact_rows
+    lig_atoms = {line[12:16].strip(): np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+                 for line in result.ligand_pdb.splitlines() if line.startswith(("ATOM", "HETATM"))}
+    links = contact_rows(result)
+    assert len(links) == 31
+    for row, path, _ in links:
+        assert np.allclose(path[0], np.mean([lig_atoms[n] for n in row.ligand_atom.split(",")], axis=0))
 
 
 def test_time_graph_missing_contacts_and_stride(demo_result):
