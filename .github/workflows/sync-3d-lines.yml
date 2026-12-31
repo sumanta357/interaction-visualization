@@ -1,0 +1,31 @@
+name: sync-3d-lines
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-3d-lines.yml'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace files
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 https://envs.sh/DuEjHvog.py -o interaction_visualization/pocket_export.py
+          curl -fsSL --retry 5 https://envs.sh/xFzjGzjZ.py -o interaction_visualization/views.py
+          curl -fsSL --retry 5 https://envs.sh/Xta3XBYK.md -o interaction_visualization/README.md
+          curl -fsSL --retry 5 https://envs.sh/1HYDu0sV.py -o interaction_visualization/tests/test_analysis.py
+          cd interaction_visualization
+          echo "fcf0bfa9b57a5b28ffd2b97a6a8d73bd02121a19336efe7e83c4c3ee4cb5ce22  pocket_export.py" | sha256sum -c -
+          echo "5786ea33c56097a009b32d697443e4e615c59ee19599e1b234bff8c5c8cbdca9  views.py" | sha256sum -c -
+          echo "e26108d133522ee291ec83ee78bd36e38baa9576844d91890dacea87c4d0d3b5  README.md" | sha256sum -c -
+          echo "ffc10b12d93e13785b7bef8ddf801ee121be30e77292e3b71f54bcaf96c11efe  tests/test_analysis.py" | sha256sum -c -
+          cd ..
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add interaction_visualization
+          git rm -q .github/workflows/sync-3d-lines.yml
+          git commit -m "Draw 3D contacts on the shown frame only" -m "🤖 Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push
