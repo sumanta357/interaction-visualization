@@ -170,11 +170,15 @@ def test_pocket_window_contacts(demo_result):
     paths[extra.index[0]] = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
     window = replace(result, interactions=pd.concat([result.interactions, extra]), frames=2,
                      frame_ids=[0, 1], contact_paths=paths)
+    # The 3D view shows the first frame's structure: a later-frame-only contact has no line.
     links = contact_rows(window)
-    assert len(links) == len(result.interactions) + 1
+    assert len(links) == len(result.interactions)
+    assert all(row.frame == 0 for row, _, _ in links)
     pct = contact_occupancy(window.interactions, 2)[0]
     fig = pocket_figure(window, occupancy=contact_occupancy(window.interactions, window.frames))
-    assert any("GLY 999 (Z)" in a.text and "50%" in a.text for a in fig.layout.scene.annotations)
+    assert not any("GLY 999 (Z)" in a.text for a in fig.layout.scene.annotations)
+    # A frame-0 contact still shows its percentage over the whole window (1 of 2 frames here).
+    assert any("PHE 288 (A)" in a.text and "· 50%" in a.text for a in fig.layout.scene.annotations)
     assert pct[("GLY 999 (Z)", extra.iloc[0].type, extra.iloc[0].ligand_atom, "CA")] == 0.5
 
 
@@ -334,14 +338,16 @@ def test_multi_frame_demo_occupancy_and_diagram(tmp_path):
     assert occupancy(early)[1].loc["C12","PHE 331 (A)"] == 100
     assert raster(result)[1].sum().sum() == 123
     assert time_graph(early)[1]["Interactions"].tolist() == [9,9,9]
-    # Window contacts from the shifted poses are drawn on the first-frame ligand and protein atoms.
+    # The 3D view draws the contacts of the frame-0 structure, so each line matches its distance.
     from pocket_export import contact_rows
-    lig_atoms = {line[12:16].strip(): np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])])
-                 for line in result.ligand_pdb.splitlines() if line.startswith(("ATOM", "HETATM"))}
+    from views import pocket_figure
     links = contact_rows(result)
-    assert len(links) == 31
+    assert len(links) == 9
     for row, path, _ in links:
-        assert np.allclose(path[0], np.mean([lig_atoms[n] for n in row.ligand_atom.split(",")], axis=0))
+        assert row.frame == 0
+        assert np.linalg.norm(path[-1] - path[0]) == pytest.approx(row.distance_A, abs=.006)
+    labels = {a.text for a in pocket_figure(result).layout.scene.annotations}
+    assert any("PHE 288 (A)" in t and "50%" in t for t in labels) and len(labels) == 9
 
 
 def test_time_graph_missing_contacts_and_stride(demo_result):
