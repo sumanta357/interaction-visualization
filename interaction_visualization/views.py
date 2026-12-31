@@ -237,11 +237,16 @@ def structure(result, window=None):
     details = st.toggle("Ligand atom names and distances", value=True)
     from pocket_export import contact_rows, print_svg, png_bytes, pymol_script
     links = contact_rows(result)
-    st.caption(f"Frame {result.frame_ids[0]} structure · {len(links)} matching interactions across {window.frames} selected frame{'s' if window.frames != 1 else ''} · Drag to rotate. Dashed lines are PLIP contacts on this frame.")
+    keys = ["residue", "type", "ligand_atom", "residue_atom"]
+    total = window.interactions.groupby(keys).ngroups if not window.interactions.empty else 0
+    frames = window.frames
+    scope = f"{len(links)} contacts on this frame" + (f" · {total} in the {frames} selected frame{'s' if frames != 1 else ''}" if total > len(links) else "")
+    st.caption(f"Frame {result.frame_ids[0]} structure · {scope} · Percentages use the selected window. Drag to rotate. Dashed lines are PLIP contacts on this frame.")
     if ligand_colors == "By atom (element)":
         st.html(element_legend(result))
     if not links:
-        st.info("No matching contacts in the selected window. Adjust the filters or choose a new frame window.")
+        st.info("No matching contacts on this frame. Move the frame window to see contacts from other frames."
+                if total else "No matching contacts in the selected window. Adjust the filters or choose a new frame window.")
     fig = pocket_figure(result,mode,size,details,protein_style,ligand_colors,background,occupancy)
     st.plotly_chart(fig, width="stretch",key="pocket_plot",
                     config={"toImageButtonOptions":{"format":"png","width":1500,"height":1200,"scale":3,"filename":"binding-pocket"}})
