@@ -10,8 +10,12 @@ COLORS = {**TYPE_COLORS, "Hydrophobic":"#008368", "Pi-stacking":"#cb5205",
 
 
 def contact_rows(result):
-    """One link per contact in the result, using the row with its lowest distance."""
+    """One link per contact in the result, using the row with its lowest distance.
+
+    Lines are drawn on the first-frame structure, so later-frame contacts use first-frame atoms.
+    """
     groups, links = {}, {}
+    first = result.frame_ids[0]
     # Match the 2D site numbering, including groups present only in later frames.
     for row in result.interactions.itertuples():
         site = row.ligand_atom
@@ -23,7 +27,42 @@ def contact_rows(result):
         key = (row.residue, row.type, row.ligand_atom, row.residue_atom)
         if key not in links or row.distance_A < links[key][0].distance_A:
             links[key] = (row, np.asarray(path, dtype=float), site)
-    return list(links.values())
+    if all(row.frame == first for row, _, _ in links.values()):
+        return list(links.values())
+    protein, ligand = _frame_atoms(result)
+    return [(row, path if row.frame == first else _shown_path(row, path, protein, ligand), site)
+            for row, path, site in links.values()]
+
+
+def _frame_atoms(result):
+    """First-frame positions from the snapshot: protein by residue/chain/name, ligand by atom name."""
+    protein, ligand = {}, {}
+    for line in result.snapshot.splitlines():
+        if not line.startswith(("ATOM  ", "HETATM")):
+            continue
+        key = (line[17:20].strip(), int(line[22:26]), line[21].strip(), line[12:16].strip())
+        point = np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+        if key[:2] == (result.ligand_resname, result.ligand_resid):
+            ligand[key[3]] = point
+        else:
+            protein[key] = point
+    return protein, ligand
+
+
+def _shown_path(row, path, protein, ligand):
+    """Move a later-frame contact path onto the first-frame atoms that the shown structure has."""
+    def end(table, names, *residue):
+        try:
+            return np.mean([table[(*residue, name)] if residue else table[name]
+                            for name in names.split(",")], axis=0)
+        except KeyError:
+            return None
+    start = end(ligand, row.ligand_atom)
+    stop = end(protein, row.residue_atom, row.residue_restype, row.residue_resnr, row.residue_chain)
+    if start is None or stop is None:
+        return path
+    # shortcut: a later-frame water O is not in the first-frame snapshot; show it midway.
+    return np.array([start, (start + stop) / 2, stop]) if len(path) == 3 else np.array([start, stop])
 
 
 def png_bytes(svg):
@@ -125,7 +164,7 @@ def print_svg(result, fig, links, contact_pct=None, frames=None):
 
 
 def pymol_script(result, protein_style="Ball and stick", ligand_colors="Single color", background="White"):
-    """PyMOL script that loads the pocket PDB and draws the selected window contacts."""
+    """PyMOL script that loads the pocket PDB and draws the selected window contacts on it."""
     base = f"pocket-frame-{result.frame_ids[0]}"
     chains = {line[21].strip() for line in result.ligand_pdb.splitlines() if line.startswith(("ATOM", "HETATM"))}
     ligand = f'resn "{result.ligand_resname}" and resi {result.ligand_resid}'
