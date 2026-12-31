@@ -88,8 +88,9 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
 
     lig = heavy(u.atoms[start:start+n])
     protein = heavy(u.atoms[:start])
-    from pocket_export import contact_rows, COLORS
+    from pocket_export import contact_rows, pose_atoms, COLORS
     links = contact_rows(result)
+    poses = {f: pose_atoms(result.ligand_poses.get(f, "")) for f in sorted({row.frame for row, _, _ in links} - {result.frame_ids[0]})}
     contacts = {row.residue for row, _, _ in links}
     nearest = cKDTree(lig.positions).query(protein.positions)[0]
     near = set(protein[np.array(nearest <= 6)].resindices)
@@ -123,7 +124,7 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
                 ax=90,ay=0,bgcolor="#ffffff",borderpad=3,bordercolor=color,
                 font=dict(size=size_px,color="#132f44")))
     
-    centre = lig.positions.mean(axis=0)
+    centre = np.vstack([lig.positions] + [xyz for _, _, xyz in poses.values() if len(xyz)]).mean(axis=0)
     for res in pocket.residues:
         chain = res.atoms[0].chainID.strip()
         label = _res_label(res.resname, res.resid, chain)
@@ -163,6 +164,36 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
                 a["ay"] = float(target-projected_y(a))
     focus = np.isin(pocket.resindices, active)
     dark = background == "Black"
+    # Ligand poses from the other selected frames, so each contact line sits on its own pose.
+    for frame, (names, elements, xyz) in poses.items():
+        if not len(xyz):
+            continue
+        pairs = cKDTree(xyz).query_pairs(1.92, output_type="ndarray")
+        if ligand_colors == "By atom (element)":
+            segments = {}
+            for i, j in pairs:
+                a, b = elements[i], elements[j]
+                segments.setdefault(a if a != b and a != "C" else b if b != "C" else "C", []).append((i, j))
+            for element, bonds in segments.items():
+                paths = np.full((len(bonds), 3, 3), np.nan)
+                paths[:, :2] = xyz[np.asarray(bonds)]
+                x, y, z = paths.reshape(-1, 3).T
+                fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", legendgroup="Ligand",
+                              line=dict(color=ELEMENT_COLORS.get(element, DEFAULT_ELEMENT), width=6),
+                              opacity=.6, showlegend=False, hoverinfo="skip"))
+            colors = [ELEMENT_COLORS.get(e, DEFAULT_ELEMENT) for e in elements]
+        else:
+            paths = np.full((len(pairs), 3, 3), np.nan)
+            paths[:, :2] = xyz[pairs]
+            x, y, z = paths.reshape(-1, 3).T
+            fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="lines", legendgroup="Ligand",
+                          line=dict(color="#de721d", width=6), opacity=.6, showlegend=False, hoverinfo="skip"))
+            colors = "#de721d"
+        labels = [f"Frame {frame} · {a} ({e})" for a, e in zip(names, elements)]
+        x, y, z = xyz.T
+        fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="markers", legendgroup="Ligand",
+                      marker=dict(size=5, color=colors, opacity=.65, line=dict(width=1, color="#000000" if dark else "white")),
+                      text=labels, hovertemplate="%{text}<extra></extra>", showlegend=False))
     sticks, lines_only = protein_style == "Sticks", protein_style == "Lines"
     for group, name, color, size in [(pocket[~focus], "Pocket", "#a6b6c6", 3),
                                     (pocket[focus], "Contacts", "#007c74", 5),
@@ -217,10 +248,13 @@ def pocket_figure(result, label_mode="Contacting residues", size_px=13, details=
                       marker=dict(size=size,color=color),text=labels,hovertemplate="%{text}<extra></extra>"))
     bg = "#000000" if dark else "#ffffff"
     axis = dict(visible=False)
+    # Leave room for every staggered label lane; 31 window contacts need a taller scene.
+    lane = max((sum(a["ax"] == side for a in annotations) for side in (-90, 90, -68, 68)), default=0)
+    height = max(730, 210 + lane * (size_px + 36))
     fig.update_layout(scene=dict(aspectmode="data", xaxis=axis,yaxis=axis,zaxis=axis,
                       annotations=annotations, camera=dict(projection=dict(type="orthographic")), bgcolor=bg),
                       paper_bgcolor=bg, plot_bgcolor=bg, font=dict(color="#e6edf2" if dark else "#14212b"),
-                      legend=dict(orientation="h",itemclick=False,itemdoubleclick=False), height=730, margin=dict(l=0,r=0,t=0,b=0))
+                      legend=dict(orientation="h",itemclick=False,itemdoubleclick=False), height=height, margin=dict(l=0,r=0,t=0,b=0))
     return fig
 
 
@@ -237,16 +271,14 @@ def structure(result, window=None):
     details = st.toggle("Ligand atom names and distances", value=True)
     from pocket_export import contact_rows, print_svg, png_bytes, pymol_script
     links = contact_rows(result)
-    keys = ["residue", "type", "ligand_atom", "residue_atom"]
-    total = window.interactions.groupby(keys).ngroups if not window.interactions.empty else 0
     frames = window.frames
-    scope = f"{len(links)} contacts on this frame" + (f" · {total} in the {frames} selected frame{'s' if frames != 1 else ''}" if total > len(links) else "")
-    st.caption(f"Frame {result.frame_ids[0]} structure · {scope} · Percentages use the selected window. Drag to rotate. Dashed lines are PLIP contacts on this frame.")
+    poses = sorted({row.frame for row, _, _ in links})
+    pose_note = f" · Ligand poses from frames {', '.join(map(str, poses))}" if len(poses) > 1 else ""
+    st.caption(f"Frame {result.frame_ids[0]} structure · {len(links)} contacts in {frames} selected frame{'s' if frames != 1 else ''}{pose_note} · Percentages use the selected window. Drag to rotate. Dashed lines are PLIP contacts in the selected window.")
     if ligand_colors == "By atom (element)":
         st.html(element_legend(result))
     if not links:
-        st.info("No matching contacts on this frame. Move the frame window to see contacts from other frames."
-                if total else "No matching contacts in the selected window. Adjust the filters or choose a new frame window.")
+        st.info("No matching contacts in the selected window. Adjust the filters or choose a new frame window.")
     fig = pocket_figure(result,mode,size,details,protein_style,ligand_colors,background,occupancy)
     st.plotly_chart(fig, width="stretch",key="pocket_plot",
                     config={"toImageButtonOptions":{"format":"png","width":1500,"height":1200,"scale":3,"filename":"binding-pocket"}})

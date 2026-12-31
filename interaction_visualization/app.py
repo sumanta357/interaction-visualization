@@ -207,8 +207,9 @@ if __name__ == "__main__":
                         st.stop()
                 state.pocket_slice = (anchor,snap)
             snap = state.pocket_slice[1]
-            # The anchor frame gives the structure; the contacts and their paths cover the window.
-            pocket = replace(snap, interactions=df, contact_paths=result.contact_paths)
+            # The anchor frame gives the protein; the contacts, paths and ligand poses cover the window.
+            pocket = replace(snap, interactions=df, contact_paths=result.contact_paths,
+                             ligand_poses=result.ligand_poses)
         else:
             pocket = result
         views.structure(pocket, result)
