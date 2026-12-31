@@ -10,63 +10,64 @@ COLORS = {**TYPE_COLORS, "Hydrophobic":"#008368", "Pi-stacking":"#cb5205",
 
 
 def contact_rows(result):
-    """One link per contact in the window, drawn on its own ligand pose and the shown protein.
+    """One link per contact in the window, drawn on the first selected frame's atoms.
 
-    The 3D view, print figure and PyMOL script show the first selected frame's protein and the
-    ligand poses of the selected frames, so every contact line matches its PLIP distance.
+    The 3D view, print figure and PyMOL script show one structure: the first selected frame.
+    Each line joins the ligand atom or group centre to the protein atom or group centre in that
+    snapshot, so the line length is the shown distance. Percentages still use the window.
     """
     groups, links = {}, {}
-    first = result.frame_ids[0]
     # Match the 2D site numbering, including groups present only in later frames.
     for row in result.interactions.itertuples():
         site = row.ligand_atom
         if "," in site:
             site = groups.setdefault(frozenset(site.split(",")), f"G{len(groups)+1}")
-        path = result.contact_paths.get(row.Index)
-        # A pose is needed to draw the line on a shown ligand; old saved results lack poses.
-        if path is None or (row.frame != first and row.frame not in result.ligand_poses):
-            continue
         key = (row.residue, row.type, row.ligand_atom, row.residue_atom)
         if key not in links or row.distance_A < links[key][0].distance_A:
-            links[key] = (row, np.asarray(path, dtype=float), site)
-    atoms = _frame_atoms(result)
-    return [(row, _shown_stop(row, path, atoms), site) for row, path, site in links.values()]
+            links[key] = (row, site)
+    protein, ligand = _frame_atoms(result)
+    rows = []
+    for row, site in links.values():
+        stored = result.contact_paths.get(row.Index)
+        path = _shown_path(row, stored, protein, ligand) if stored is not None else None
+        if path is not None:
+            rows.append((row, path, site))
+    return rows
 
 
 def _frame_atoms(result):
-    """First-frame protein atom positions from the snapshot, by residue and atom name."""
-    atoms = {}
+    """First-frame atom positions from the snapshot: ligand by atom name, protein by residue and name."""
+    protein, ligand = {}, {}
     for line in result.snapshot.splitlines():
         if line.startswith(("ATOM  ", "HETATM")):
             key = (line[17:20].strip(), int(line[22:26]), line[21].strip(), line[12:16].strip())
-            atoms[key] = np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])])
-    return atoms
+            point = np.array([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+            if key[:2] == (result.ligand_resname, result.ligand_resid):
+                ligand[key[3]] = point
+            else:
+                protein[key] = point
+    return protein, ligand
 
 
-def _shown_stop(row, path, atoms):
-    """Put the last point of a contact path on the protein atoms of the shown structure."""
-    try:
-        stop = np.mean([atoms[(row.residue_restype, row.residue_resnr, row.residue_chain, name)]
-                        for name in row.residue_atom.split(",")], axis=0)
-    except KeyError:
-        return path
-    return np.vstack([path[:-1], stop])
+def _shown_path(row, stored, protein, ligand):
+    """Contact path on the shown atoms, or None when an atom is not in the snapshot."""
+    def end(table, names, *residue):
+        try:
+            return np.mean([table[(*residue, name.strip())] if residue else table[name.strip()]
+                            for name in names.split(",")], axis=0)
+        except KeyError:
+            return None
+    start = end(ligand, row.ligand_atom)
+    stop = end(protein, row.residue_atom, row.residue_restype, row.residue_resnr, row.residue_chain)
+    if start is None or stop is None:
+        return None
+    # A water O can be absent from the shown frame; keep its stored point for the bridge.
+    return np.array([start, stored[1], stop] if len(stored) == 3 else [start, stop])
 
 
-def pose_atoms(pdb):
-    """Heavy ligand atoms of a ligand PDB text: names, elements and positions."""
-    names, elements, coords = [], [], []
-    for line in pdb.splitlines():
-        if not line.startswith(("ATOM  ", "HETATM")):
-            continue
-        name = line[12:16].strip()
-        element = (line[76:78].strip() or name.lstrip("0123456789")[:1]).upper()
-        if not element or element in ("H", "D"):
-            continue
-        names.append(name)
-        elements.append(element)
-        coords.append([float(line[30:38]), float(line[38:46]), float(line[46:54])])
-    return names, elements, np.asarray(coords)
+def shown_distance(path):
+    """Length of the first leg of a contact path: the whole line, or the ligand–water leg."""
+    return float(np.linalg.norm(path[1] - path[0]))
 
 
 def png_bytes(svg):
@@ -139,12 +140,12 @@ def print_svg(result, fig, links, contact_pct=None, frames=None):
             svg.append(line(a,b,color,3.8,'stroke-dasharray="6 6"'))
         for x,y,_ in pts:
             svg.append(f'<circle cx="{x}" cy="{y}" r="5.3" fill="{color}" stroke="white" stroke-width="1.6"/>')
-        calls.append((pts[:2].mean(axis=0),row,site))
+        calls.append((pts[:2].mean(axis=0),row,site,shown_distance(path)))
     calls.sort(key=lambda c:c[0][0])
     mid=(len(calls)+1)//2
     for side,entries in enumerate([calls[:mid],calls[mid:]]):
         entries.sort(key=lambda c:c[0][1])
-        for i,(pos,row,site) in enumerate(entries):
+        for i,(pos,row,site,length) in enumerate(entries):
             x = 961 if side else 30
             y = 104+(i+.5)*575/len(entries)
             edge = x if side else x+210
@@ -152,7 +153,7 @@ def print_svg(result, fig, links, contact_pct=None, frames=None):
             svg.append(line((edge,y),pos,color,1.2,'opacity=".7"'))
             svg.append(line((edge,y-32),(edge,y+32),color,4))
             text(x+10,y-18,row.residue,17,bold=True)
-            text(x+204,y-18,f"{row.distance_A:.2f} Å",15,color,True,"end")
+            text(x+204,y-18,f"{length:.2f} Å",15,color,True,"end")
             text(x+10,y+5,row.type+(" (water leg)" if row.type=="Water bridge" else ""),14,color,True)
             label = site+"  →  "+row.residue_atom.replace(",", " ")
             pct = (contact_pct or {}).get((row.residue, row.type, row.ligand_atom, row.residue_atom))
@@ -160,7 +161,7 @@ def print_svg(result, fig, links, contact_pct=None, frames=None):
                 label += "  ·  "+percent(pct)
             text(x+10,y+26,label,min(14,288/max(len(label),1)))
     svg.append(line((30,698),(1170,698),"#b4c9d2",1))
-    text(30,727,"Ligand site → protein atom(s)    ·    Dashed lines show PLIP contacts. Distances use 3D coordinates.",15,bold=True)
+    text(30,727,"Ligand site → protein atom(s)    ·    Dashed lines show PLIP contacts in the window. Distances are measured on the shown frame.",15,bold=True)
     text(30,751,"Solid sticks indicate proximity. Group markers indicate centres. Water distances refer to the ligand–water leg.",14)
     for j,(site,atoms) in enumerate(groups):
         text(30,776+24*j,site+"   /   "+atoms.replace(",",", "),14,"#165162",True)
@@ -169,7 +170,7 @@ def print_svg(result, fig, links, contact_pct=None, frames=None):
 
 
 def pymol_script(result, protein_style="Ball and stick", ligand_colors="Single color", background="White"):
-    """PyMOL script that loads the pocket PDB, adds the other ligand poses and draws the contacts."""
+    """PyMOL script that loads the pocket PDB and draws the window contacts."""
     base = f"pocket-frame-{result.frame_ids[0]}"
     chains = {line[21].strip() for line in result.ligand_pdb.splitlines() if line.startswith(("ATOM", "HETATM"))}
     ligand = f'resn "{result.ligand_resname}" and resi {result.ligand_resid}'
@@ -197,22 +198,12 @@ def pymol_script(result, protein_style="Ball and stick", ligand_colors="Single c
                f"set sphere_scale, 0.28, ({ligand})",
                f"color atomic, ({ligand})" if ligand_colors == "By atom (element)" else f"color orange, ({ligand})"]
     links = contact_rows(result)
-    poses = sorted({row.frame for row, _, _ in links} - {result.frame_ids[0]})
-    for frame in poses:
-        pose = result.ligand_poses.get(frame, "")
-        if not pose:
-            continue
-        script += ["", f"# Ligand pose from frame {frame}",
-                   f'cmd.read_pdbstr("""{pose.rstrip()}""", "pose_{frame}")',
-                   f"hide everything, pose_{frame}", f"show sticks, pose_{frame}",
-                   f"show spheres, pose_{frame}", f"set sphere_scale, 0.28, pose_{frame}",
-                   f"color atomic, pose_{frame}" if ligand_colors == "By atom (element)" else f"color orange, pose_{frame}"]
     if links:
         script += ["", "# PLIP contacts: dashed lines follow the stored contact paths (Å).",
                    "set dash_width, 3", "set dash_gap, 0.25", "set dash_radius, 0.08",
                    "set label_size, 16", f"set label_color, {'white' if dark else 'black'}"]
     for number, (row, path, site) in enumerate(links, 1):
-        label = f"{row.residue} / {row.type} / {row.distance_A:.2f} A"
+        label = f"{row.residue} / {row.type} / {shown_distance(path):.2f} A"
         color = COLORS.get(row.type, "#64748b").lstrip("#")
         for leg, (a, b) in enumerate(zip(range(len(path) - 1), range(1, len(path)))):
             obj = f"plip_{number:02d}" if len(path) == 2 else f"plip_{number:02d}_{leg + 1}"
@@ -227,5 +218,5 @@ def pymol_script(result, protein_style="Ball and stick", ligand_colors="Single c
             ]
     if links:
         script.append("show labels, plip_*")
-    script.append("zoom" if poses else "zoom pocket, 4")
+    script.append("zoom pocket, 4")
     return "\n".join(script) + "\n"
