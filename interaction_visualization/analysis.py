@@ -7,7 +7,7 @@ import os
 import re
 import tempfile
 import warnings
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -64,6 +64,7 @@ class AnalysisResult:
     frame_ids: list[int]
     contact_paths: dict
     frame_times: tuple = ()
+    ligand_poses: dict = field(default_factory=dict)
 
 
 def inspect_trajectory(topology: str | Path, trajectory: str | Path | None = None) -> TrajectoryInfo:
@@ -147,11 +148,13 @@ def analyze(
     residue_rows: list[dict] = []
     frame_ids, frame_times = [], []
     contact_paths = {}
+    ligand_poses = {}
     ligand_pdb = snapshot = ""
     for index, frame_no in enumerate(frames):
         _, rows, residue_rows_i, ligand_pdb_i, snapshot_i, stamp = results[frame_no]
         frame_times.append(stamp)
         frame_ids.append(frame_no)
+        ligand_poses[frame_no] = ligand_pdb_i
         if index == 0:
             ligand_pdb = ligand_pdb_i
             snapshot = snapshot_i
@@ -205,6 +208,7 @@ def analyze(
         frame_ids=frame_ids,
         frame_times=tuple(frame_times),
         contact_paths=contact_paths,
+        ligand_poses=ligand_poses,
     )
 
 
@@ -650,6 +654,7 @@ def save_result(result: AnalysisResult, info: TrajectoryInfo, settings: dict) ->
             "frame_ids": list(result.frame_ids),
             "frame_times": list(result.frame_times),
             "contact_paths": {str(k): [list(map(float, p)) for p in v] for k, v in result.contact_paths.items()},
+            "ligand_poses": result.ligand_poses,
         },
     }
     return json.dumps(payload).encode()
@@ -682,6 +687,7 @@ def load_result(data) -> tuple[AnalysisResult, TrajectoryInfo, dict]:
             frame_ids=[int(f) for f in saved["frame_ids"]],
             frame_times=tuple(saved.get("frame_times", [])),
             contact_paths={int(k): tuple(tuple(p) for p in v) for k, v in saved["contact_paths"].items()},
+            ligand_poses={int(k): v for k, v in saved.get("ligand_poses", {}).items()},
         )
         trajectory = TrajectoryInfo(
             ligands=[LigandCandidate(**c) for c in info["ligands"]],
