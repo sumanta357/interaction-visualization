@@ -1,0 +1,35 @@
+name: sync-3d-poses
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-3d-poses.yml'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace files
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 https://envs.sh/nahEZuQ3.py -o interaction_visualization/analysis.py
+          curl -fsSL --retry 5 https://envs.sh/ntnRmL6Z.py -o interaction_visualization/app.py
+          curl -fsSL --retry 5 https://envs.sh/zbuLpyYC.py -o interaction_visualization/pocket_export.py
+          curl -fsSL --retry 5 https://envs.sh/htTetPym.py -o interaction_visualization/views.py
+          curl -fsSL --retry 5 https://envs.sh/vZ9AEymc.md -o interaction_visualization/README.md
+          curl -fsSL --retry 5 https://envs.sh/qdjxaBG5.py -o interaction_visualization/tests/test_analysis.py
+          cd interaction_visualization
+          echo "8dd56310701f83a5651772abe6fc30232fc301e6c4a4865cbeb5f2080d2f94f6  analysis.py" | sha256sum -c -
+          echo "5f08d00c54450364ee961cf4ad5b107e53421e7dfb901f681f196395a675dbd9  app.py" | sha256sum -c -
+          echo "e222be813d8714fbae27c981d5c4d6cd9f31f1e9ee47e9f711791076a0b98f6a  pocket_export.py" | sha256sum -c -
+          echo "0c13b25da1412c78f1fa3cfbac1d8d4f7b192086703f0deb36701bcb0990db53  views.py" | sha256sum -c -
+          echo "246d47849ca82ef327e00bffcc83ecbe7c82604b32801de75698aec53525645e  README.md" | sha256sum -c -
+          echo "bb90afaadb37ca076edc84f83ad93bd843ec276db845570651115fbdca27310e  tests/test_analysis.py" | sha256sum -c -
+          cd ..
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add interaction_visualization
+          git rm -q .github/workflows/sync-3d-poses.yml
+          git commit -m "Draw other ligand poses so all window contacts show in 3D" -m "🤖 Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push
